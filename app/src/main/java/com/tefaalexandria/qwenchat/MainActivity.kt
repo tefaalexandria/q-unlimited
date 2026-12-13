@@ -1,0 +1,814 @@
+package com.tefaalexandria.qwenchat
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathData
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** ChatGPT-like palette, light + dark following the system theme. */
+private data class Palette(
+    val bg: Color,
+    val text: Color,
+    val muted: Color,
+    val userBubble: Color,
+    val inputBg: Color,
+    val inputBorder: Color,
+    val sendBg: Color,
+    val sendIcon: Color,
+    val sendDisabledBg: Color,
+    val drawerBg: Color,
+    val selectedRow: Color,
+    val error: Color
+)
+
+private val LightPalette = Palette(
+    bg = Color(0xFFFFFFFF),
+    text = Color(0xFF0D0D0D),
+    muted = Color(0xFF5D5D5D),
+    userBubble = Color(0xFFF4F4F4),
+    inputBg = Color(0xFFF4F4F4),
+    inputBorder = Color(0xFFE5E5E5),
+    sendBg = Color(0xFF0D0D0D),
+    sendIcon = Color(0xFFFFFFFF),
+    sendDisabledBg = Color(0xFFD7D7D7),
+    drawerBg = Color(0xFFF9F9F9),
+    selectedRow = Color(0xFFECECEC),
+    error = Color(0xFFB3261E)
+)
+
+private val DarkPalette = Palette(
+    bg = Color(0xFF212121),
+    text = Color(0xFFECECEC),
+    muted = Color(0xFFB4B4B4),
+    userBubble = Color(0xFF2F2F2F),
+    inputBg = Color(0xFF2F2F2F),
+    inputBorder = Color(0xFF424242),
+    sendBg = Color(0xFFFFFFFF),
+    sendIcon = Color(0xFF0D0D0D),
+    sendDisabledBg = Color(0xFF424242),
+    drawerBg = Color(0xFF171717),
+    selectedRow = Color(0xFF2F2F2F),
+    error = Color(0xFFF2B8B5)
+)
+
+// ---- small stroke icons (ChatGPT-style outline), drawn locally ----
+private fun strokeIcon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            pathFillType = androidx.compose.ui.graphics.PathFillType.NonZero
+        ) { block() }
+    }.build()
+
+private val IconMenu = strokeIcon("menu") {
+    moveTo(4f, 7f); lineTo(20f, 7f)
+    moveTo(4f, 12f); lineTo(20f, 12f)
+    moveTo(4f, 17f); lineTo(20f, 17f)
+}
+private val IconCompose = strokeIcon("compose") {
+    // square + pencil, like ChatGPT's new-chat icon
+    moveTo(12f, 20f); lineTo(6f, 20f)
+    arcTo(2f, 2f, 0f, false, true, 4f, 18f)
+    lineTo(4f, 6f)
+    arcTo(2f, 2f, 0f, false, true, 6f, 4f)
+    lineTo(12f, 4f)
+    moveTo(18.5f, 3.5f)
+    lineTo(20.5f, 5.5f)
+    lineTo(12f, 14f)
+    lineTo(9f, 15f)
+    lineTo(10f, 12f)
+    close()
+}
+private val IconCopy = strokeIcon("copy") {
+    moveTo(10f, 8f); lineTo(19f, 8f)
+    arcTo(2f, 2f, 0f, false, true, 21f, 10f)
+    lineTo(21f, 19f)
+    arcTo(2f, 2f, 0f, false, true, 19f, 21f)
+    lineTo(10f, 21f)
+    arcTo(2f, 2f, 0f, false, true, 8f, 19f)
+    lineTo(8f, 10f)
+    arcTo(2f, 2f, 0f, false, true, 10f, 8f)
+    close()
+    moveTo(5f, 15f); lineTo(4f, 15f)
+    arcTo(2f, 2f, 0f, false, true, 2f, 13f)
+    lineTo(2f, 4f)
+    arcTo(2f, 2f, 0f, false, true, 4f, 2f)
+    lineTo(13f, 2f)
+    arcTo(2f, 2f, 0f, false, true, 15f, 4f)
+    lineTo(15f, 5f)
+}
+private val IconCheck = strokeIcon("check") {
+    moveTo(4.5f, 12.5f); lineTo(10f, 18f); lineTo(19.5f, 6.5f)
+}
+private val IconDots = strokeIcon("dots") {
+    moveTo(5f, 12f); lineTo(5.01f, 12f)
+    moveTo(12f, 12f); lineTo(12.01f, 12f)
+    moveTo(19f, 12f); lineTo(19.01f, 12f)
+}
+private val IconArchive = strokeIcon("archive") {
+    moveTo(3f, 5f); lineTo(21f, 5f)
+    moveTo(5f, 5f); lineTo(5f, 19f)
+    arcTo(1f, 1f, 0f, false, false, 6f, 20f)
+    lineTo(18f, 20f)
+    arcTo(1f, 1f, 0f, false, false, 19f, 19f)
+    lineTo(19f, 5f)
+    moveTo(10f, 12f); lineTo(14f, 12f)
+}
+private val IconArrowUp: ImageVector =
+    ImageVector.Builder("arrowUp", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 4.5f)
+            lineTo(19f, 11.5f); lineTo(17.6f, 12.9f); lineTo(13f, 8.3f)
+            lineTo(13f, 19.5f); lineTo(11f, 19.5f); lineTo(11f, 8.3f)
+            lineTo(6.4f, 12.9f); lineTo(5f, 11.5f)
+            close()
+        }
+    }.build()
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var db: ChatDb
+
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        db = ChatDb(this)
+        db.refreshConversations()
+
+        // Restore: notification tap target, else last open conversation,
+        // else most recent, else a fresh empty chat.
+        val fromNotif = intent?.getLongExtra(ChatService.EXTRA_CONVERSATION_ID, -1L) ?: -1L
+        val restoreId = when {
+            fromNotif > 0 && db.conversationExists(fromNotif) -> fromNotif
+            db.savedCurrentConversationId()?.let { db.conversationExists(it) } == true ->
+                db.savedCurrentConversationId()
+            else -> ChatBus.conversations.value.firstOrNull { !it.archived }?.id
+        }
+        db.openConversation(restoreId)
+
+        // Resume any pending request exactly as it was left.
+        val pendingSince = db.pendingSince()
+        if (db.pendingPrompt() != null && pendingSince > 0) {
+            ChatBus.waitingSince.value = pendingSince
+            ChatBus.waitingConversationId.value = db.pendingConversationId()
+            if (!ChatBus.serviceRunning) ChatService.start(this)
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val palette = if (dark) DarkPalette else LightPalette
+            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = palette.bg) {
+                        ChatRoot(palette, db, onSend = { sendMessage(it) })
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val id = intent.getLongExtra(ChatService.EXTRA_CONVERSATION_ID, -1L)
+        if (id > 0 && db.conversationExists(id)) db.openConversation(id)
+    }
+
+    private fun sendMessage(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || ChatBus.waitingSince.value != 0L) return
+        var convId = ChatBus.currentConversationId.value
+        if (convId == null) {
+            convId = db.createConversation()
+            db.openConversation(convId)
+        }
+        // Sending in an archived conversation un-archives it.
+        val conv = ChatBus.conversations.value.firstOrNull { it.id == convId }
+        if (conv?.archived == true) db.setArchived(convId, false)
+
+        // Context = last 6 exchanges of THIS conversation only
+        // (the endpoint itself is stateless).
+        val history = ChatBus.messages.value
+            .filter { it.role == "user" || it.role == "assistant" }
+            .takeLast(12)
+        val prompt = buildString {
+            if (history.isNotEmpty()) {
+                append("دي محادثتنا اللي فاتت:\n")
+                for (m in history) {
+                    append(if (m.role == "user") "المستخدم: " else "المساعد: ")
+                    append(m.text).append("\n")
+                }
+                append("\nالمستخدم: ").append(trimmed)
+            } else {
+                append(trimmed)
+            }
+        }
+        db.addMessage(convId, "user", trimmed)
+        val now = System.currentTimeMillis()
+        db.setPending(prompt, now, convId)
+        ChatBus.waitingSince.value = now
+        ChatBus.waitingConversationId.value = convId
+        ChatService.start(this)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
+    val context = LocalContext.current
+    val conversations by ChatBus.conversations.collectAsState()
+    val currentId by ChatBus.currentConversationId.collectAsState()
+    val waitingSince by ChatBus.waitingSince.collectAsState()
+    val waitingConvId by ChatBus.waitingConversationId.collectAsState()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var showArchived by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<Conversation?>(null) }
+    var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
+
+    fun openAndClose(id: Long?) {
+        db.openConversation(id)
+        scope.launch { drawerState.close() }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier.width(300.dp),
+                drawerContainerColor = palette.drawerBg
+            ) {
+                Column(modifier = Modifier.fillMaxHeight().statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Qwen4", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            color = palette.text
+                        )
+                        IconButton(onClick = { openAndClose(null) }) {
+                            Icon(IconCompose, "محادثة جديدة", tint = palette.text)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { openAndClose(null) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            IconCompose, null, tint = palette.text,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text("محادثة جديدة", fontSize = 16.sp, color = palette.text)
+                    }
+                    HorizontalDivider(color = palette.inputBorder)
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(vertical = 8.dp)
+                    ) {
+                        val active = conversations.filter { !it.archived }
+                        if (active.isEmpty()) {
+                            item {
+                                Text(
+                                    "لسه مفيش محادثات محفوظة",
+                                    color = palette.muted, fontSize = 14.sp,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
+                        items(active, key = { it.id }) { conv ->
+                            ConversationRow(
+                                palette, conv,
+                                selected = conv.id == currentId,
+                                waiting = conv.id == waitingConvId && waitingSince != 0L,
+                                onOpen = { openAndClose(conv.id) },
+                                onRename = { renameTarget = conv },
+                                onArchiveToggle = { db.setArchived(conv.id, true) },
+                                onDelete = { deleteTarget = conv }
+                            )
+                        }
+                        val archived = conversations.filter { it.archived }
+                        if (archived.isNotEmpty()) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showArchived = !showArchived }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        IconArchive, null, tint = palette.muted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "المؤرشفة (${archived.size})",
+                                        fontSize = 15.sp, color = palette.muted
+                                    )
+                                }
+                            }
+                            if (showArchived) {
+                                items(archived, key = { "a" + it.id }) { conv ->
+                                    ConversationRow(
+                                        palette, conv,
+                                        selected = conv.id == currentId,
+                                        waiting = conv.id == waitingConvId && waitingSince != 0L,
+                                        onOpen = { openAndClose(conv.id) },
+                                        onRename = { renameTarget = conv },
+                                        onArchiveToggle = { db.setArchived(conv.id, false) },
+                                        onDelete = { deleteTarget = conv }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        ChatScreen(
+            palette = palette,
+            onOpenDrawer = { scope.launch { drawerState.open() } },
+            onNewChat = { db.openConversation(null) },
+            onSend = onSend
+        )
+    }
+
+    renameTarget?.let { conv ->
+        var title by remember(conv.id) { mutableStateOf(conv.title) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("إعادة تسمية المحادثة") },
+            text = {
+                OutlinedTextField(
+                    value = title, onValueChange = { title = it },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (title.isNotBlank()) db.renameConversation(conv.id, title)
+                    renameTarget = null
+                }) { Text("حفظ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    deleteTarget?.let { conv ->
+        val isWaitingConv = conv.id == waitingConvId && waitingSince != 0L
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("حذف المحادثة؟") },
+            text = {
+                Text(
+                    if (isWaitingConv)
+                        "في رد لسه بيجهّز في المحادثة دي. الحذف هيلغي الطلب ويمسح المحادثة كلها."
+                    else "المحادثة دي هتتمسح نهائيًا ومش هتقدر ترجعها."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (isWaitingConv) ChatService.stop(context)
+                    db.deleteConversation(conv.id)
+                    deleteTarget = null
+                }) { Text("احذف") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("إلغاء") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConversationRow(
+    palette: Palette,
+    conv: Conversation,
+    selected: Boolean,
+    waiting: Boolean,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onArchiveToggle: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) palette.selectedRow else Color.Transparent)
+            .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
+            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            conv.title,
+            fontSize = 15.sp,
+            color = palette.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (waiting) {
+            Text("بيجهّز…", fontSize = 12.sp, color = palette.muted)
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(36.dp)) {
+                Icon(IconDots, "خيارات", tint = palette.muted, modifier = Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("إعادة تسمية") },
+                    onClick = { menuOpen = false; onRename() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (conv.archived) "إلغاء الأرشفة" else "أرشفة") },
+                    onClick = { menuOpen = false; onArchiveToggle() }
+                )
+                DropdownMenuItem(
+                    text = { Text("حذف") },
+                    onClick = { menuOpen = false; onDelete() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatScreen(
+    palette: Palette,
+    onOpenDrawer: () -> Unit,
+    onNewChat: () -> Unit,
+    onSend: (String) -> Unit
+) {
+    val messages by ChatBus.messages.collectAsState()
+    val currentId by ChatBus.currentConversationId.collectAsState()
+    val waitingSince by ChatBus.waitingSince.collectAsState()
+    val waitingConvId by ChatBus.waitingConversationId.collectAsState()
+    var input by remember { mutableStateOf("") }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val listState = rememberLazyListState()
+    val waitingHere = waitingSince != 0L && waitingConvId == currentId
+    val waitingElsewhere = waitingSince != 0L && waitingConvId != currentId
+
+    LaunchedEffect(waitingSince) {
+        while (waitingSince != 0L) {
+            now = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    LaunchedEffect(messages.size, waitingHere, currentId) {
+        val target = messages.size + if (waitingHere) 1 else 0
+        if (target > 0) listState.animateScrollToItem(target - 1)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+    ) {
+        // Top bar — minimal, like ChatGPT
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onOpenDrawer) {
+                Icon(IconMenu, "المحادثات", tint = palette.text)
+            }
+            Text(
+                "Qwen4",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onNewChat) {
+                Icon(IconCompose, "محادثة جديدة", tint = palette.text)
+            }
+        }
+
+        // Messages
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val maxBubbleWidth = maxWidth * 0.75f
+            if (messages.isEmpty() && !waitingHere) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        "إزاي أقدر أساعدك؟",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.text
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "الرد ممكن ياخد من ثواني لحد حوالي ٥ دقايق، وتقدر تسيب التطبيق وترجع تلاقي كل حاجة مكانها.",
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                        color = palette.muted
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    items(messages, key = { it.id }) { msg ->
+                        MessageItem(palette, msg, maxBubbleWidth)
+                    }
+                    if (waitingHere) {
+                        item {
+                            val secs = ((now - waitingSince) / 1000).coerceAtLeast(0)
+                            val label = if (secs < 60) "بيفكر… ($secs ثانية)"
+                            else "بيفكر… (${secs / 60} دقيقة و${secs % 60} ثانية)"
+                            Text(
+                                label,
+                                fontSize = 15.sp,
+                                color = palette.muted,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Subtle waiting status when the reply belongs to another conversation
+        if (waitingElsewhere) {
+            val secs = ((now - waitingSince) / 1000).coerceAtLeast(0)
+            Text(
+                "في رد بيجهّز في محادثة تانية… ($secs ثانية)",
+                fontSize = 13.sp,
+                color = palette.muted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 2.dp)
+            )
+        }
+
+        // Input pill — ChatGPT style
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(palette.inputBg)
+                    .border(1.dp, palette.inputBorder, RoundedCornerShape(28.dp))
+                    .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 8.dp)
+                ) {
+                    if (input.isEmpty()) {
+                        Text(
+                            "اسأل أي حاجة…",
+                            fontSize = 16.sp,
+                            color = palette.muted
+                        )
+                    }
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        textStyle = TextStyle(
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                            color = palette.text
+                        ),
+                        cursorBrush = SolidColor(palette.text),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences
+                        ),
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                val canSend = input.isNotBlank() && waitingSince == 0L
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (canSend) palette.sendBg else palette.sendDisabledBg)
+                        .clickable(enabled = canSend) {
+                            onSend(input)
+                            input = ""
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        IconArrowUp, "إرسال",
+                        tint = palette.sendIcon,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: androidx.compose.ui.unit.Dp) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(msg.id) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600)
+            copied = false
+        }
+    }
+    fun copy() {
+        clipboard.setText(AnnotatedString(msg.text))
+        copied = true
+        Toast.makeText(context, "اتنسخ", Toast.LENGTH_SHORT).show()
+    }
+
+    if (msg.role == "user") {
+        // User: light-gray rounded bubble at the end side (ChatGPT style)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End
+        ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(max = maxBubbleWidth)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(palette.userBubble)
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                SelectionContainer {
+                    Text(
+                        msg.text,
+                        fontSize = 16.sp,
+                        lineHeight = 24.sp,
+                        color = palette.text
+                    )
+                }
+            }
+            CopyAction(palette, copied) { copy() }
+        }
+    } else {
+        // Assistant: plain full-width text, no bubble + copy action row
+        Column(modifier = Modifier.fillMaxWidth()) {
+            SelectionContainer {
+                Text(
+                    msg.text,
+                    fontSize = 16.sp,
+                    lineHeight = 26.sp,
+                    color = if (msg.role == "error") palette.error else palette.text,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+            CopyAction(palette, copied) { copy() }
+        }
+    }
+}
+
+@Composable
+private fun CopyAction(palette: Palette, copied: Boolean, onCopy: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .padding(top = 2.dp)
+            .alpha(if (copied) 1f else 0.85f)
+    ) {
+        IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
+            Icon(
+                if (copied) IconCheck else IconCopy,
+                contentDescription = "نسخ",
+                tint = palette.muted,
+                modifier = Modifier.size(17.dp)
+            )
+        }
+    }
+}
