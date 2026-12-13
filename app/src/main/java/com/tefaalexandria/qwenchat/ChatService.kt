@@ -1,0 +1,180 @@
+package com.tefaalexandria.qwenchat
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Foreground service that owns the network request so Android does not kill
+ * it when Ahmed switches apps. The reply is written to SQLite before the
+ * notification is updated, so nothing is lost even if the UI is gone.
+ */
+class ChatService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var db: ChatDb
+
+    override fun onCreate() {
+        super.onCreate()
+        db = ChatDb(this)
+        ChatBus.serviceRunning = true
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            db.clearPending()
+            ChatBus.waitingSince.value = 0L
+            ChatBus.waitingConversationId.value = null
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val convId = db.pendingConversationId()
+        startForegroundCompat(waitingNotification(convId))
+        val prompt = db.pendingPrompt()
+        if (prompt.isNullOrBlank()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (ChatBus.waitingSince.value == 0L) {
+            ChatBus.waitingSince.value = db.pendingSince().takeIf { it > 0 }
+                ?: System.currentTimeMillis()
+        }
+        ChatBus.waitingConversationId.value = convId
+        val existingEvent = db.pendingEvent()
+        scope.launch {
+            try {
+                val reply = if (!existingEvent.isNullOrBlank()) {
+                    // Resume a request that was already submitted (e.g. after
+                    // the process was killed) instead of asking twice.
+                    try {
+                        QwenApi.awaitReply(existingEvent)
+                    } catch (e: QwenException) {
+                        QwenApi.ask(prompt) { db.setPendingEvent(it) }
+                    }
+                } else {
+                    QwenApi.ask(prompt) { db.setPendingEvent(it) }
+                }
+                db.addMessage(targetConversation(convId), "assistant", reply)
+                finish(success = true, convId = convId)
+            } catch (e: QwenException) {
+                db.addMessage(targetConversation(convId), "error", e.message ?: "حصل خطأ غير معروف.")
+                finish(success = false, convId = convId)
+            } catch (e: Exception) {
+                db.addMessage(targetConversation(convId), "error", "حصل خطأ غير متوقع: ${e.message ?: ""}")
+                finish(success = false, convId = convId)
+            }
+        }
+        return START_STICKY
+    }
+
+    /** Conversation the reply belongs to; recreated if it was deleted mid-flight. */
+    private fun targetConversation(convId: Long?): Long =
+        if (convId != null && db.conversationExists(convId)) convId
+        else db.createConversation("محادثة")
+
+    private fun finish(success: Boolean, convId: Long?) {
+        db.clearPending()
+        ChatBus.waitingSince.value = 0L
+        ChatBus.waitingConversationId.value = null
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(
+            NOTIF_READY_ID,
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle(if (success) "Qwen4: الرد جاهز" else "Qwen4: حصلت مشكلة")
+                .setContentText(
+                    if (success) "اضغط عشان تشوف الرد" else "اضغط عشان تشوف التفاصيل"
+                )
+                .setContentIntent(openAppIntent(convId))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+        )
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun waitingNotification(convId: Long?): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Qwen4 بيجهّز الرد…")
+            .setContentText("ممكن تخرج من التطبيق عادي، الرد هيوصلك هنا")
+            .setContentIntent(openAppIntent(convId))
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
+    private fun openAppIntent(convId: Long?): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (convId != null) putExtra(EXTRA_CONVERSATION_ID, convId)
+        }
+        return PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIF_WAITING_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(NOTIF_WAITING_ID, notification)
+        }
+    }
+
+    private fun createChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID, "ردود Qwen4", NotificationManager.IMPORTANCE_DEFAULT
+        ).apply { description = "إشعار لما رد Qwen4 يجهز" }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    override fun onDestroy() {
+        ChatBus.serviceRunning = false
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        private const val CHANNEL_ID = "qwen_replies"
+        private const val NOTIF_WAITING_ID = 1001
+        private const val NOTIF_READY_ID = 1002
+        const val ACTION_STOP = "com.tefaalexandria.qwenchat.STOP"
+        const val EXTRA_CONVERSATION_ID = "conversation_id"
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(
+                context, Intent(context, ChatService::class.java)
+            )
+        }
+
+        fun stop(context: Context) {
+            context.startService(
+                Intent(context, ChatService::class.java).setAction(ACTION_STOP)
+            )
+        }
+    }
+}
