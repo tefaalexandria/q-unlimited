@@ -3,7 +3,10 @@ package com.tefaalexandria.qwenchat
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -249,6 +252,20 @@ class MainActivity : ComponentActivity() {
             if (!ChatBus.serviceRunning) ChatService.start(this)
         }
 
+        // One-time MIUI guidance if battery optimization still applies.
+        val prefs = getSharedPreferences("qwenchat", MODE_PRIVATE)
+        val pm = getSystemService(PowerManager::class.java)
+        if (!prefs.getBoolean("battery_help_shown", false) &&
+            pm != null && !pm.isIgnoringBatteryOptimizations(packageName)
+        ) {
+            prefs.edit().putBoolean("battery_help_shown", true).apply()
+            Toast.makeText(
+                this,
+                "عشان الرد ما يقفش في الخلفية: افتح القائمة > منع وقوف الرد في الخلفية (MIUI)",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(
                 this, Manifest.permission.POST_NOTIFICATIONS
@@ -289,17 +306,18 @@ class MainActivity : ComponentActivity() {
         val conv = ChatBus.conversations.value.firstOrNull { it.id == convId }
         if (conv?.archived == true) db.setArchived(convId, false)
 
-        // Context = last 6 exchanges of THIS conversation only
-        // (the endpoint itself is stateless).
+        // Context = last 2 exchanges of THIS conversation only, each
+        // truncated. Stuffing 12 full messages slowed replies and ate
+        // the model's context vs. the website (single question).
         val history = ChatBus.messages.value
             .filter { it.role == "user" || it.role == "assistant" }
-            .takeLast(12)
+            .takeLast(4)
         val prompt = buildString {
             if (history.isNotEmpty()) {
                 append("دي محادثتنا اللي فاتت:\n")
                 for (m in history) {
                     append(if (m.role == "user") "المستخدم: " else "المساعد: ")
-                    append(m.text).append("\n")
+                    append(m.text.take(1500)).append("\n")
                 }
                 append("\nالمستخدم: ").append(trimmed)
             } else {
@@ -326,6 +344,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var showArchived by remember { mutableStateOf(false) }
+    var showBatteryHelp by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
 
@@ -370,6 +389,18 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                         )
                         Spacer(Modifier.width(12.dp))
                         Text("محادثة جديدة", fontSize = 16.sp, color = palette.text)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showBatteryHelp = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "منع وقوف الرد في الخلفية (MIUI)",
+                            fontSize = 15.sp, color = palette.text
+                        )
                     }
                     HorizontalDivider(color = palette.inputBorder)
                     LazyColumn(
@@ -442,6 +473,61 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
             onOpenDrawer = { scope.launch { drawerState.open() } },
             onNewChat = { db.openConversation(null) },
             onSend = onSend
+        )
+    }
+
+    if (showBatteryHelp) {
+        AlertDialog(
+            onDismissRequest = { showBatteryHelp = false },
+            title = { Text("منع وقوف الرد في الخلفية") },
+            text = {
+                Text(
+                    "على موبايلات شاومي/ريدمي (MIUI) النظام ممكن يقطع الاتصال لما تقفل الشاشة أو تفتح تطبيق تاني. عشان الرد يكمل:\n" +
+                    "١) دوس «استثناء البطارية» واختار السماح/بدون قيود.\n" +
+                    "٢) دوس «التشغيل التلقائي» وفعّله للتطبيق.\n" +
+                    "٣) من إعدادات التطبيق > البطارية اختار «بدون قيود»."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:" + context.packageName)
+                            )
+                        )
+                    } catch (e: Exception) {
+                        try {
+                            context.startActivity(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            )
+                        } catch (e2: Exception) { /* ignore */ }
+                    }
+                }) { Text("استثناء البطارية") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        try {
+                            val i = Intent().setComponent(
+                                android.content.ComponentName(
+                                    "com.miui.securitycenter",
+                                    "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                                )
+                            )
+                            context.startActivity(i)
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                "فعّل التشغيل التلقائي من إعدادات MIUI > التطبيقات",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }) { Text("التشغيل التلقائي") }
+                    TextButton(onClick = { showBatteryHelp = false }) { Text("إغلاق") }
+                }
+            }
         )
     }
 
