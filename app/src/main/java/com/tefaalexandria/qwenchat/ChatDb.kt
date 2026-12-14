@@ -269,7 +269,7 @@ class ChatDb(context: Context) :
             putMeta(db, "pending_prompt", prompt)
             putMeta(db, "pending_since", startedAt.toString())
             putMeta(db, "pending_conv", conversationId.toString())
-            db.delete("meta", "key=?", arrayOf("pending_event"))
+            db.delete("meta", "key IN ('pending_event','pending_partial')", null)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -278,6 +278,11 @@ class ChatDb(context: Context) :
         putMeta(writableDatabase, "pending_event", eventId)
     }
 
+    fun setPendingPartial(text: String) {
+        putMeta(writableDatabase, "pending_partial", text)
+    }
+
+    fun pendingPartial(): String? = getMeta("pending_partial")
     fun pendingPrompt(): String? = getMeta("pending_prompt")
     fun pendingEvent(): String? = getMeta("pending_event")
     fun pendingSince(): Long = getMeta("pending_since")?.toLongOrNull() ?: 0L
@@ -286,7 +291,7 @@ class ChatDb(context: Context) :
     fun clearPending() {
         writableDatabase.delete(
             "meta",
-            "key IN ('pending_prompt','pending_event','pending_since','pending_conv')",
+            "key IN ('pending_prompt','pending_event','pending_since','pending_conv','pending_partial')",
             null
         )
     }
