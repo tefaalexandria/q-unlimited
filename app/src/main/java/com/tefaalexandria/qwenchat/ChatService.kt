@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,8 @@ class ChatService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var db: ChatDb
+    private val running = AtomicBoolean(false)
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -37,6 +41,8 @@ class ChatService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            running.set(false)
+            releaseWakeLock()
             db.clearPending()
             ChatBus.waitingSince.value = 0L
             ChatBus.waitingConversationId.value = null
@@ -57,19 +63,43 @@ class ChatService : Service() {
                 ?: System.currentTimeMillis()
         }
         ChatBus.waitingConversationId.value = convId
+        if (!running.compareAndSet(false, true)) {
+            // A request is already in flight; do not start a duplicate.
+            return START_STICKY
+        }
+        acquireWakeLock()
         val existingEvent = db.pendingEvent()
         scope.launch {
             try {
                 val reply = if (!existingEvent.isNullOrBlank()) {
-                    // Resume a request that was already submitted (e.g. after
-                    // the process was killed) instead of asking twice.
+                    // Resume the already-submitted request (reconnecting the
+                    // SSE stream as needed). Resubmit ONLY if the server
+                    // explicitly lost the request; never on a plain
+                    // connection drop, which used to duplicate the question.
                     try {
-                        QwenApi.awaitReply(existingEvent)
-                    } catch (e: QwenException) {
-                        QwenApi.ask(prompt) { db.setPendingEvent(it) }
+                        val r = QwenApi.awaitReply(existingEvent) { db.setPendingPartial(it) }
+                        if (r.tokens >= 4000) {
+                            // Hit the cap on a resumed reply: continue it.
+                            r.text + "\n" + QwenApi.askFull(
+                                "كمّل الرد ده من حيث وقف، من غير إعادة أي جزء:\n---\n" +
+                                    r.text.takeLast(2000) + "\n---",
+                                onEventId = { db.setPendingEvent(it) },
+                                onPartial = { db.setPendingPartial(it) }
+                            )
+                        } else r.text
+                    } catch (e: EventLostException) {
+                        QwenApi.askFull(
+                            prompt,
+                            onEventId = { db.setPendingEvent(it) },
+                            onPartial = { db.setPendingPartial(it) }
+                        )
                     }
                 } else {
-                    QwenApi.ask(prompt) { db.setPendingEvent(it) }
+                    QwenApi.askFull(
+                        prompt,
+                        onEventId = { db.setPendingEvent(it) },
+                        onPartial = { db.setPendingPartial(it) }
+                    )
                 }
                 db.addMessage(targetConversation(convId), "assistant", reply)
                 finish(success = true, convId = convId)
@@ -79,9 +109,28 @@ class ChatService : Service() {
             } catch (e: Exception) {
                 db.addMessage(targetConversation(convId), "error", "حصل خطأ غير متوقع: ${e.message ?: ""}")
                 finish(success = false, convId = convId)
+            } finally {
+                running.set(false)
+                releaseWakeLock()
             }
         }
         return START_STICKY
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            wakeLock = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK, "qwenchat:streaming"
+            ).apply { setReferenceCounted(false); acquire(30 * 60_000L) }
+        } catch (e: Exception) { /* best effort */ }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (e: Exception) { /* ignore */ }
+        wakeLock = null
     }
 
     /** Conversation the reply belongs to; recreated if it was deleted mid-flight. */
@@ -151,6 +200,8 @@ class ChatService : Service() {
     }
 
     override fun onDestroy() {
+        running.set(false)
+        releaseWakeLock()
         ChatBus.serviceRunning = false
         scope.cancel()
         super.onDestroy()
