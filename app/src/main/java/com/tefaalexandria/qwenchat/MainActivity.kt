@@ -277,7 +277,11 @@ class MainActivity : ComponentActivity() {
                             mutableStateOf(prefs.getBoolean("privacy_accepted", false))
                         }
                         if (accepted) {
-                            ChatRoot(palette, db, onSend = { sendMessage(it) })
+                            ChatRoot(
+                                palette, db,
+                                onSend = { sendMessage(it) },
+                                onRegenerate = { regenerate() }
+                            )
                         } else {
                             PrivacyGate(palette) {
                                 prefs.edit().putBoolean("privacy_accepted", true).apply()
@@ -297,7 +301,7 @@ class MainActivity : ComponentActivity() {
         if (id > 0 && db.conversationExists(id)) db.openConversation(id)
     }
 
-    private fun sendMessage(text: String) {
+    private fun sendMessage(text: String, addUserBubble: Boolean = true) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || ChatBus.waitingSince.value != 0L) return
         var convId = ChatBus.currentConversationId.value
@@ -314,6 +318,12 @@ class MainActivity : ComponentActivity() {
         // the model's context vs. the website (single question).
         val history = ChatBus.messages.value
             .filter { it.role == "user" || it.role == "assistant" }
+            .let { list ->
+                // Regenerating re-asks the same question: it is already the
+                // last entry of the history, so do not repeat it.
+                if (!addUserBubble && list.lastOrNull()?.role == "user") list.dropLast(1)
+                else list
+            }
             .takeLast(4)
         val instructions = getSharedPreferences("qwenchat", MODE_PRIVATE)
             .getString("instructions", "").orEmpty().trim()
@@ -333,12 +343,21 @@ class MainActivity : ComponentActivity() {
                 append(trimmed)
             }
         }
-        db.addMessage(convId, "user", trimmed)
+        if (addUserBubble) db.addMessage(convId, "user", trimmed)
         val now = System.currentTimeMillis()
         db.setPending(prompt, now, convId)
         ChatBus.waitingSince.value = now
         ChatBus.waitingConversationId.value = convId
         ChatService.start(this)
+    }
+
+    /** Re-asks the last question, replacing the reply that is already there. */
+    private fun regenerate() {
+        val convId = ChatBus.currentConversationId.value ?: return
+        if (ChatBus.waitingSince.value != 0L) return
+        val lastUser = db.lastUserText(convId) ?: return
+        db.deleteLastAssistant(convId)
+        sendMessage(lastUser, addUserBubble = false)
     }
 }
 
@@ -695,7 +714,12 @@ private fun ThemeDialog(
 }
 
 @Composable
-private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
+private fun ChatRoot(
+    palette: Palette,
+    db: ChatDb,
+    onSend: (String) -> Unit,
+    onRegenerate: () -> Unit = {}
+) {
     val context = LocalContext.current
     val conversations by ChatBus.conversations.collectAsState()
     val currentId by ChatBus.currentConversationId.collectAsState()
@@ -961,7 +985,8 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
             palette = palette,
             onOpenDrawer = { scope.launch { drawerState.open() } },
             onNewChat = { db.openConversation(null) },
-            onSend = onSend
+            onSend = onSend,
+            onRegenerate = onRegenerate
         )
     }
 
@@ -1320,7 +1345,8 @@ private fun ChatScreen(
     palette: Palette,
     onOpenDrawer: () -> Unit,
     onNewChat: () -> Unit,
-    onSend: (String) -> Unit
+    onSend: (String) -> Unit,
+    onRegenerate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val messages by ChatBus.messages.collectAsState()
@@ -1413,7 +1439,12 @@ private fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     items(messages, key = { it.id }) { msg ->
-                        MessageItem(palette, msg, maxBubbleWidth)
+                        MessageItem(
+                            palette, msg, maxBubbleWidth,
+                            onRegenerate = if (!waitingHere &&
+                                msg.id == messages.lastOrNull { it.role == "assistant" }?.id
+                            ) onRegenerate else null
+                        )
                     }
                     if (waitingHere) {
                         item {
@@ -1552,7 +1583,12 @@ private fun ChatScreen(
 }
 
 @Composable
-private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: androidx.compose.ui.unit.Dp) {
+private fun MessageItem(
+    palette: Palette,
+    msg: ChatMessage,
+    maxBubbleWidth: androidx.compose.ui.unit.Dp,
+    onRegenerate: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scale by UiPrefs.fontScale.collectAsState()
@@ -1621,6 +1657,18 @@ private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: andr
                 try {
                     context.startActivity(Intent.createChooser(send, "مشاركة الرد"))
                 } catch (e: Exception) { /* nothing to share with */ }
+            }
+            if (onRegenerate != null) {
+                Text(
+                    "إعادة توليد",
+                    fontSize = 12.sp,
+                    color = palette.muted,
+                    modifier = Modifier
+                        .align(Alignment.Start)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onRegenerate() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
         }
     }

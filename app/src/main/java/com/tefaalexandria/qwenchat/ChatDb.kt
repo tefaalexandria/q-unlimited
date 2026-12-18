@@ -308,6 +308,26 @@ class ChatDb(context: Context) :
 
     // ---- messages ----
 
+    /** Text of the newest user message, used when regenerating a reply. */
+    fun lastUserText(conversationId: Long): String? =
+        readableDatabase.rawQuery(
+            "SELECT text FROM messages WHERE conversation_id=? AND role='user' " +
+                "ORDER BY id DESC LIMIT 1",
+            arrayOf(conversationId.toString())
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** Drops the newest assistant reply so it can be regenerated. */
+    fun deleteLastAssistant(conversationId: Long) {
+        val db = writableDatabase
+        val id = db.rawQuery(
+            "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' " +
+                "ORDER BY id DESC LIMIT 1",
+            arrayOf(conversationId.toString())
+        ).use { if (it.moveToFirst()) it.getLong(0) else -1L }
+        if (id > 0) db.delete("messages", "id=?", arrayOf(id.toString()))
+        ChatBus.messages.value = loadMessages(conversationId)
+    }
+
     fun loadMessages(conversationId: Long): List<ChatMessage> {
         val out = mutableListOf<ChatMessage>()
         readableDatabase.query(
