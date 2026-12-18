@@ -101,9 +101,9 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Public repo and release feed used by the About screen. */
-private const val REPO_URL = "https://github.com/tefaalexandria/qwen-chat"
-private const val RELEASES_API =
+/** Public repo shown on the About screen. */
+internal const val REPO_URL = "https://github.com/tefaalexandria/qwen-chat"
+internal const val RELEASES_API =
     "https://api.github.com/repos/tefaalexandria/qwen-chat/releases/latest"
 
 private fun appVersion(context: android.content.Context): String = try {
@@ -118,17 +118,6 @@ private fun openUrl(context: android.content.Context, url: String) {
     } catch (e: Exception) { /* no browser */ }
 }
 
-/** Latest published tag, or null when GitHub cannot be reached. */
-private fun latestReleaseTag(): String? = try {
-    val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
-    conn.connectTimeout = 8_000
-    conn.readTimeout = 8_000
-    conn.setRequestProperty("Accept", "application/vnd.github+json")
-    val text = conn.inputStream.bufferedReader().use { it.readText() }
-    Regex("\"tag_name\"\\s*:\\s*\"v?([^\"]+)\"").find(text)?.groupValues?.get(1)
-} catch (e: Exception) {
-    null
-}
 
 // ---- small stroke icons (ChatGPT-style outline), drawn locally ----
 private fun strokeIcon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
@@ -390,6 +379,8 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("") }
     var updateTag by remember { mutableStateOf<String?>(null) }
+    var apkUrl by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -419,10 +410,26 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
                 updateTag?.let { tag ->
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "افتح صفحة التحميل",
+                        if (busy) "بينزّل التحديث…" else "نزّل وثبّت $tag",
                         color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
-                            openUrl(context, "$REPO_URL/releases/latest")
+                        modifier = Modifier.clickable(enabled = !busy) {
+                            val url = apkUrl
+                            if (url == null) {
+                                openUrl(context, "$REPO_URL/releases/latest")
+                                return@clickable
+                            }
+                            busy = true
+                            status = "بيبدأ التنزيل…"
+                            Thread {
+                                Updater.downloadAndInstall(
+                                    context, url,
+                                    onProgress = { pct -> status = "نزّل $pct%" },
+                                    onDone = { error ->
+                                        busy = false
+                                        status = error ?: "خلص التنزيل. كمّل من نافذة التثبيت."
+                                    }
+                                )
+                            }.start()
                         }
                     )
                 }
@@ -434,13 +441,16 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
                 status = "بيدور على تحديث…"
                 updateTag = null
                 scope.launch {
-                    val tag = withContext(Dispatchers.IO) { latestReleaseTag() }
+                    val release = withContext(Dispatchers.IO) { Updater.latest() }
                     status = when {
-                        tag == null -> "مش قادر أوصل لجيت هاب. جرّب تاني."
-                        tag == version -> "إنت على آخر نسخة."
-                        else -> "فيه نسخة أحدث: $tag"
+                        release == null -> "مش قادر أوصل لجيت هاب. جرّب تاني."
+                        !Updater.isNewer(release.tag, version) -> "إنت على آخر نسخة."
+                        else -> "فيه نسخة أحدث: ${release.tag}"
                     }
-                    if (tag != null && tag != version) updateTag = tag
+                    if (release != null && Updater.isNewer(release.tag, version)) {
+                        updateTag = release.tag
+                        apkUrl = release.apkUrl
+                    }
                 }
             }) { Text("تحقق من التحديث") }
         }
