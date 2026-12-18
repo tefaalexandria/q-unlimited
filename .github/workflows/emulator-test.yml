@@ -4,6 +4,8 @@ name: emulator-test
 # real Android system image. Release builds are made locally and signed.
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/empty-reply]
 
 jobs:
   emulator:
