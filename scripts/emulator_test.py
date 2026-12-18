@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Drive Qwen4Chat on an emulator and check that a reply is really stored.
+
+Steps: accept the privacy notice, type a short message, press send, then poll
+the app's SQLite database until an assistant message appears (or time out).
+Every step leaves a screenshot behind for the run artifacts.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+PKG = "com.tefaalexandria.qwenchat2"
+ACT = "com.tefaalexandria.qwenchat.MainActivity"
+OUT = os.environ.get("OUT_DIR", "artifacts")
+WAIT_SECONDS = int(os.environ.get("WAIT_SECONDS", "240"))
+
+os.makedirs(OUT, exist_ok=True)
+
+
+def sh(*args, **kw):
+    return subprocess.run(args, capture_output=True, text=True, **kw)
+
+
+def adb(*args):
+    return sh("adb", *args)
+
+
+def shot(name):
+    path = os.path.join(OUT, name)
+    with open(path, "wb") as fh:
+        fh.write(subprocess.run(["adb", "exec-out", "screencap", "-p"],
+                                capture_output=True).stdout)
+    print("screenshot", path, flush=True)
+
+
+def dump():
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+    xml = adb("shell", "cat", "/sdcard/ui.xml").stdout
+    try:
+        return ET.fromstring(xml)
+    except Exception:
+        return None
+
+
+def find(root, text=None, desc=None):
+    if root is None:
+        return None
+    for node in root.iter("node"):
+        if text is not None and node.get("text") == text:
+            return node
+        if desc is not None and node.get("content-desc") == desc:
+            return node
+    return None
+
+
+def center(node):
+    b = re.findall(r"\d+", node.get("bounds", ""))
+    if len(b) != 4:
+        return None
+    x1, y1, x2, y2 = map(int, b)
+    return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+def tap(node):
+    pt = center(node)
+    if not pt:
+        return False
+    adb("shell", "input", "tap", str(pt[0]), str(pt[1]))
+    return True
+
+
+def tap_text(text, tries=12):
+    for _ in range(tries):
+        node = find(dump(), text=text)
+        if node and tap(node):
+            return True
+        time.sleep(1)
+    return False
+
+
+def edit_field(root):
+    if root is None:
+        return None
+    for node in root.iter("node"):
+        if node.get("class", "").endswith("EditText"):
+            return node
+    return None
+
+
+def messages():
+    """Rows of (role, text) from the app database, newest last."""
+    adb("shell", "run-as", PKG, "cp", "databases/qwenchat.db", "/sdcard/q.db")
+    adb("shell", "run-as", PKG, "cp", "databases/qwenchat.db-wal", "/sdcard/q.db-wal")
+    raw = subprocess.run(["adb", "exec-out", "cat", "/sdcard/q.db"],
+                         capture_output=True).stdout
+    wal = subprocess.run(["adb", "exec-out", "cat", "/sdcard/q.db-wal"],
+                         capture_output=True).stdout
+    if not raw:
+        return []
+    import sqlite3
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        db = os.path.join(tmp, "q.db")
+        with open(db, "wb") as fh:
+            fh.write(raw)
+        if wal:
+            with open(db + "-wal", "wb") as fh:
+                fh.write(wal)
+        try:
+            con = sqlite3.connect(db)
+            rows = con.execute("SELECT role, text FROM messages ORDER BY id").fetchall()
+            con.close()
+            return rows
+        except Exception as exc:
+            print("db read failed:", exc, flush=True)
+            return []
+
+
+def main():
+    adb("install", "-r", os.environ["APK"])
+    adb("shell", "pm", "clear", PKG)
+    adb("shell", "am", "start", "-n", f"{PKG}/{ACT}")
+    time.sleep(6)
+    shot("01_privacy.png")
+
+    if not tap_text("موافق"):
+        print("FAIL: could not find the privacy accept button", flush=True)
+        shot("02_no_accept.png")
+        return 1
+    time.sleep(3)
+    shot("02_chat.png")
+
+    root = dump()
+    field = edit_field(root)
+    if not field:
+        print("FAIL: no input field found", flush=True)
+        shot("03_no_input.png")
+        return 1
+    tap(field)
+    time.sleep(1)
+    adb("shell", "input", "text", "hello")
+    time.sleep(1)
+    root = dump()
+    send = find(root, desc="إرسال")
+    if not (send and tap(send)):
+        print("WARN: send button not found by description; trying Enter", flush=True)
+        adb("shell", "input", "keyevent", "66")
+    time.sleep(2)
+    shot("03_sent.png")
+
+    started = time.time()
+    seen = []
+    while time.time() - started < WAIT_SECONDS:
+        rows = messages()
+        seen = rows
+        assistant = [r for r in rows if r[0] == "assistant" and r[1].strip()]
+        errors = [r for r in rows if r[0] == "error"]
+        if assistant:
+            print("PASS: reply stored:", assistant[-1][1][:200], flush=True)
+            shot("05_reply.png")
+            adb("logcat", "-d", "-s", "AndroidRuntime:E")
+            return 0
+        if errors:
+            print("FAIL: app reported an error:", errors[-1][1][:300], flush=True)
+            shot("05_error.png")
+            adb("logcat", "-d", "-s", "AndroidRuntime:E")
+            return 1
+        time.sleep(5)
+    print("TIMEOUT after %ss; rows=%r" % (WAIT_SECONDS, seen[-3:]), flush=True)
+    shot("05_timeout.png")
+    adb("logcat", "-d", "-s", "AndroidRuntime:E")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

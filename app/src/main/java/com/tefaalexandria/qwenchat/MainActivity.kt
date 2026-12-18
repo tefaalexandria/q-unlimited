@@ -94,8 +94,41 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Public repo and release feed used by the About screen. */
+private const val REPO_URL = "https://github.com/tefaalexandria/qwen-chat"
+private const val RELEASES_API =
+    "https://api.github.com/repos/tefaalexandria/qwen-chat/releases/latest"
+
+private fun appVersion(context: android.content.Context): String = try {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "؟"
+} catch (e: Exception) {
+    "؟"
+}
+
+private fun openUrl(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: Exception) { /* no browser */ }
+}
+
+/** Latest published tag, or null when GitHub cannot be reached. */
+private fun latestReleaseTag(): String? = try {
+    val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
+    conn.connectTimeout = 8_000
+    conn.readTimeout = 8_000
+    conn.setRequestProperty("Accept", "application/vnd.github+json")
+    val text = conn.inputStream.bufferedReader().use { it.readText() }
+    Regex("\"tag_name\"\\s*:\\s*\"v?([^\"]+)\"").find(text)?.groupValues?.get(1)
+} catch (e: Exception) {
+    null
+}
 
 /** ChatGPT-like palette, light + dark following the system theme. */
 private data class Palette(
@@ -280,7 +313,17 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(modifier = Modifier.fillMaxSize(), color = palette.bg) {
-                        ChatRoot(palette, db, onSend = { sendMessage(it) })
+                        var accepted by remember {
+                            mutableStateOf(prefs.getBoolean("privacy_accepted", false))
+                        }
+                        if (accepted) {
+                            ChatRoot(palette, db, onSend = { sendMessage(it) })
+                        } else {
+                            PrivacyGate(palette) {
+                                prefs.edit().putBoolean("privacy_accepted", true).apply()
+                                accepted = true
+                            }
+                        }
                     }
                 }
             }
@@ -333,6 +376,118 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+/** Shown once, before the chat UI, the first time the app opens. */
+private fun PrivacyGate(palette: Palette, onAccept: () -> Unit) {
+    val context = LocalContext.current
+    Surface(modifier = Modifier.fillMaxSize(), color = palette.bg) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                "سياسة الخصوصية",
+                fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.text
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "تطبيق Qwen4 شات من تطوير أحمد توفيق — مكتب أحمد توفيق للمحاسبة.\n\n" +
+                    "• الرسائل اللي بتكتبها بتتبعت لخدمة النموذج (Hugging Face) عشان تولّد الرد، ومش بتُستخدم لأي غرض تاني من المطور.\n" +
+                    "• سجل المحادثات محفوظ على جهازك بس، وتقدر تحذف أي محادثة من جوه التطبيق.\n" +
+                    "• التطبيق مش بيجمع بيانات شخصية، ومفيش إعلانات ولا مشتريات داخلية.\n" +
+                    "• صلاحية الإشعارات بتُستخدم عشان تنبهك لما الرد يبقى جاهز والتطبيق شغال في الخلفية.\n" +
+                    "• للاستفسار: ebnalex@gmail.com",
+                fontSize = 14.sp, color = palette.text, lineHeight = 22.sp
+            )
+            Spacer(Modifier.height(20.dp))
+            TextButton(onClick = { openUrl(context, REPO_URL) }) {
+                Text("سياسة الخصوصية الكاملة على GitHub", color = palette.muted, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(palette.sendBg)
+                    .clickable { onAccept() }
+                    .padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text("موافق", color = palette.sendIcon, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** About screen: version, developer, repo link, and a manual update check. */
+@Composable
+private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val version = remember { appVersion(context) }
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("") }
+    var updateTag by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = palette.drawerBg,
+        title = { Text("عن التطبيق", color = palette.text) },
+        text = {
+            Column {
+                Text("Qwen4 شات", fontWeight = FontWeight.Bold, color = palette.text, fontSize = 17.sp)
+                Spacer(Modifier.height(4.dp))
+                Text("الإصدار $version", color = palette.muted, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "محادثة مع نموذج Qwen4 عبر Hugging Face.\n" +
+                        "تطوير: أحمد توفيق — مكتب أحمد توفيق للمحاسبة، الإسكندرية.",
+                    color = palette.text, fontSize = 14.sp, lineHeight = 21.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    REPO_URL,
+                    color = palette.muted, fontSize = 12.sp,
+                    modifier = Modifier.clickable { openUrl(context, REPO_URL) }
+                )
+                if (status.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(status, color = palette.muted, fontSize = 13.sp)
+                }
+                updateTag?.let { tag ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "افتح صفحة التحميل",
+                        color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            openUrl(context, "$REPO_URL/releases/latest")
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("تم") } },
+        dismissButton = {
+            TextButton(onClick = {
+                status = "بيدور على تحديث…"
+                updateTag = null
+                scope.launch {
+                    val tag = withContext(Dispatchers.IO) { latestReleaseTag() }
+                    status = when {
+                        tag == null -> "مش قادر أوصل لجيت هاب. جرّب تاني."
+                        tag == version -> "إنت على آخر نسخة."
+                        else -> "فيه نسخة أحدث: $tag"
+                    }
+                    if (tag != null && tag != version) updateTag = tag
+                }
+            }) { Text("تحقق من التحديث") }
+        }
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
@@ -345,6 +500,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var showArchived by remember { mutableStateOf(false) }
     var showBatteryHelp by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
 
@@ -399,6 +555,18 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                     ) {
                         Text(
                             "منع وقوف الرد في الخلفية (MIUI)",
+                            fontSize = 15.sp, color = palette.text
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAbout = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "عن التطبيق",
                             fontSize = 15.sp, color = palette.text
                         )
                     }
@@ -474,6 +642,10 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
             onNewChat = { db.openConversation(null) },
             onSend = onSend
         )
+    }
+
+    if (showAbout) {
+        AboutDialog(palette = palette, onClose = { showAbout = false })
     }
 
     if (showBatteryHelp) {

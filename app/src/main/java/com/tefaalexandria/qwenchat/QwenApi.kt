@@ -14,6 +14,9 @@ open class QwenException(message: String) : Exception(message)
 /** Server explicitly lost/expired the queued request; safe to resubmit. */
 class EventLostException(message: String) : QwenException(message)
 
+/** Server closed the request without sending any text; safe to resubmit. */
+class EmptyReplyException(message: String) : QwenException(message)
+
 data class ReplyResult(val text: String, val tokens: Int)
 
 /**
@@ -24,14 +27,45 @@ data class ReplyResult(val text: String, val tokens: Int)
  * instead of resubmitting the question.
  */
 object QwenApi {
-    private const val BASE = "https://wskwcwtjun-qwen4-35b-a3b.hf.space/gradio_api/call"
+    /**
+     * The Space id and its subdomain are two separate things: the owner can
+     * rename either one and the hardcoded subdomain then stops resolving.
+     * The subdomain is therefore read from the Hugging Face API once per
+     * process, with the last known value as the fallback.
+     */
+    private const val SPACE_ID = "wskwcwtjun/Qwen4-35B-A3B"
+    private const val FALLBACK_HOST = "wskwcwtjun-qwen4-35b-a3b.hf.space"
+    private const val MAX_EMPTY_RETRIES = 2
+
+    @Volatile private var resolvedHost: String? = null
+
+    private fun base(): String = "https://${host()}/gradio_api/call"
+
+    private fun host(): String {
+        resolvedHost?.let { return it }
+        val found = try {
+            val conn = URL("https://huggingface.co/api/spaces/$SPACE_ID")
+                .openConnection() as HttpURLConnection
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
+            conn.setRequestProperty("Accept", "application/json")
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            Regex("\"domain\"\\s*:\\s*\"([^\"]+\\.hf\\.space)\"")
+                .find(text)?.groupValues?.get(1)
+        } catch (e: Exception) {
+            null
+        }
+        val h = found?.takeIf { it.isNotBlank() } ?: FALLBACK_HOST
+        resolvedHost = h
+        return h
+    }
     private const val TOKEN_CAP = 4096
     private const val CAP_THRESHOLD = 4000
     private const val MAX_CONTINUATIONS = 3
     private const val MAX_RECONNECTS = 8
 
     fun submit(prompt: String): String {
-        val conn = open("$BASE/v2/chat")
+        val conn = open("${base()}/v2/chat")
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
@@ -86,7 +120,7 @@ object QwenApi {
     }
 
     private fun readStream(eventId: String, onPartial: (String) -> Unit): ReplyResult {
-        val conn = open("$BASE/chat/$eventId")
+        val conn = open("${base()}/chat/$eventId")
         conn.requestMethod = "GET"
         conn.setRequestProperty("Accept", "text/event-stream")
         val code = conn.responseCode
@@ -114,6 +148,13 @@ object QwenApi {
                     }
                     l.startsWith("data:") -> {
                         val payload = l.removePrefix("data:").trim()
+                        // The Space answers a lost/expired event with
+                        // `event: error` and the text "404: Not Found"
+                        // instead of an HTTP 404. Treat it as lost so the
+                        // caller resubmits instead of reconnecting forever.
+                        if (currentEvent.contains("error") && payload.contains("404")) {
+                            throw EventLostException("الطلب القديم ضاع من السيرفر.")
+                        }
                         if (payload.isNotEmpty() && payload != "null") {
                             lastData = payload
                             if (currentEvent.contains("generating")) {
@@ -132,11 +173,11 @@ object QwenApi {
             }
             throw java.io.IOException("stream ended before complete")
         }
-        val data = lastData ?: throw QwenException("الرد وصل فاضي. جرّب تاني.")
+        val data = lastData ?: throw EmptyReplyException("الرد وصل فاضي. جرّب تاني.")
         val reply = extractText(data) ?: data
         val tokens = parseTokens(reply)
         val cleaned = stripStats(reply).trim()
-        if (cleaned.isEmpty()) throw QwenException("الرد وصل فاضي. جرّب تاني.")
+        if (cleaned.isEmpty()) throw EmptyReplyException("الرد وصل فاضي. جرّب تاني.")
         return ReplyResult(cleaned, tokens)
     }
 
@@ -162,6 +203,26 @@ object QwenApi {
         prompt: String,
         onEventId: (String) -> Unit = {},
         onPartial: (String) -> Unit = {}
+    ): String {
+        var attempt = 0
+        while (true) {
+            try {
+                return askOnce(prompt, onEventId, onPartial)
+            } catch (e: EmptyReplyException) {
+                // The Space runs one request at a time on CPU; under load it
+                // closes a queued request with no text. Retry a couple of
+                // times before showing an error.
+                if (attempt >= MAX_EMPTY_RETRIES) throw e
+                attempt++
+                Thread.sleep(4_000L * attempt)
+            }
+        }
+    }
+
+    private fun askOnce(
+        prompt: String,
+        onEventId: (String) -> Unit,
+        onPartial: (String) -> Unit
     ): String {
         try {
             var eventId = submit(prompt)
@@ -191,6 +252,7 @@ object QwenApi {
         } catch (e: SocketTimeoutException) {
             throw QwenException("الطلب خد وقت طويل قوي وانقطع. جرّب تاني، ولو السؤال طويل قصّره شوية.")
         } catch (e: UnknownHostException) {
+            resolvedHost = null
             throw QwenException("مفيش اتصال بالإنترنت أو السيرفر مش متاح. اتأكد من النت وجرّب تاني.")
         } catch (e: Exception) {
             throw QwenException("حصلت مشكلة في الاتصال: ${e.message ?: "خطأ غير معروف"}. جرّب تاني.")
