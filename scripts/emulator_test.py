@@ -122,13 +122,26 @@ def messages():
 def main():
     adb("install", "-r", os.environ["APK"])
     adb("shell", "pm", "clear", PKG)
+    # Skip the system notification prompt so it cannot cover our own screen.
+    adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     adb("shell", "am", "start", "-n", f"{PKG}/{ACT}")
     time.sleep(6)
     shot("01_privacy.png")
+    # If any system dialog slipped through, dismiss it.
+    for label in ("Allow", "While using the app", "OK"):
+        node = find(dump(), text=label)
+        if node:
+            tap(node)
+            time.sleep(2)
+            break
 
     if not tap_text("موافق"):
         print("FAIL: could not find the privacy accept button", flush=True)
         shot("02_no_accept.png")
+        root = dump()
+        if root is not None:
+            with open(os.path.join(OUT, "02_dump.xml"), "w", encoding="utf-8") as fh:
+                fh.write(ET.tostring(root, encoding="unicode"))
         return 1
     time.sleep(3)
     shot("02_chat.png")
