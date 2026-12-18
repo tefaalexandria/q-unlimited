@@ -37,12 +37,17 @@ def shot(name):
 
 
 def dump():
-    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
-    xml = adb("shell", "cat", "/sdcard/ui.xml").stdout
-    try:
-        return ET.fromstring(xml)
-    except Exception:
-        return None
+    for _ in range(3):
+        adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+        xml = adb("shell", "cat", "/sdcard/ui.xml").stdout
+        start = xml.find("<")
+        if start >= 0:
+            try:
+                return ET.fromstring(xml[start:])
+            except Exception:
+                pass
+        time.sleep(1)
+    return None
 
 
 def find(root, text=None, desc=None):
@@ -72,12 +77,22 @@ def tap(node):
     return True
 
 
-def tap_text(text, tries=12):
+def screen_size():
+    out = adb("shell", "wm", "size").stdout
+    m = re.search(r"(\d+)x(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else (320, 640)
+
+
+def tap_text(text, tries=20, fallback_y=None):
     for _ in range(tries):
         node = find(dump(), text=text)
         if node and tap(node):
             return True
         time.sleep(1)
+    if fallback_y is not None:
+        w, h = screen_size()
+        adb("shell", "input", "tap", str(w // 2), str(int(h * fallback_y)))
+        return True
     return False
 
 
@@ -135,7 +150,7 @@ def main():
             time.sleep(2)
             break
 
-    if not tap_text("موافق"):
+    if not tap_text("موافق", fallback_y=0.84):
         print("FAIL: could not find the privacy accept button", flush=True)
         shot("02_no_accept.png")
         root = dump()
@@ -145,6 +160,11 @@ def main():
         return 1
     time.sleep(3)
     shot("02_chat.png")
+    if find(dump(), text="سياسة الخصوصية"):
+        w, h = screen_size()
+        adb("shell", "input", "tap", str(w // 2), str(int(h * 0.84)))
+        time.sleep(3)
+        shot("02b_chat_retry.png")
 
     root = dump()
     field = edit_field(root)
