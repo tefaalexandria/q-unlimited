@@ -151,3 +151,9 @@ object ThemeBus {
     /** "auto", "light" or "dark". */
     val darkMode = MutableStateFlow("auto")
 }
+
+/** Look-and-feel settings that are not colors. */
+object UiPrefs {
+    /** Multiplier for message text: 0.85 small, 1 normal, 1.2 large. */
+    val fontScale = MutableStateFlow(1f)
+}

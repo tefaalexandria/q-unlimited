@@ -24,6 +24,9 @@ object ServerBus {
     val status = MutableStateFlow("")
 
     val searching = MutableStateFlow(false)
+
+    /** Hosts that answered the last search, newest first. */
+    val found = MutableStateFlow<List<String>>(emptyList())
 }
 
 private const val HF_SPACE_SEARCH =
@@ -121,9 +124,12 @@ suspend fun findWorkingServer(): String? = withContext(Dispatchers.IO) {
             ServerBus.status.value = "مفيش سيرفر بديل متاح دلوقتي."
             return@withContext null
         }
+        val working = mutableListOf<String>()
         for ((index, host) in list.withIndex()) {
             ServerBus.status.value = "بجرّب سيرفر $host (${index + 1}/${list.size})…"
             if (answers(host)) {
+                working.add(host)
+                ServerBus.found.value = working.toList()
                 ServerBus.status.value = "اتحوّلنا على $host"
                 return@withContext host
             }

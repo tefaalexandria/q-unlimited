@@ -7,10 +7,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -213,7 +215,9 @@ class MainActivity : ComponentActivity() {
         // Restore: notification tap target, else last open conversation,
         // else most recent, else a fresh empty chat.
         val fromNotif = intent?.getLongExtra(ChatService.EXTRA_CONVERSATION_ID, -1L) ?: -1L
+        val wantsNewChat = intent?.getBooleanExtra("new_chat", false) == true
         val restoreId = when {
+            wantsNewChat -> null
             fromNotif > 0 && db.conversationExists(fromNotif) -> fromNotif
             db.savedCurrentConversationId()?.let { db.conversationExists(it) } == true ->
                 db.savedCurrentConversationId()
@@ -233,6 +237,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("qwenchat", MODE_PRIVATE)
         ThemeBus.selected.value = prefs.getString("theme", "chatgpt") ?: "chatgpt"
         ThemeBus.darkMode.value = prefs.getString("dark_mode", "auto") ?: "auto"
+        UiPrefs.fontScale.value = prefs.getFloat("font_scale", 1f)
         ServerBus.current.value = prefs.getString("server_host", "") ?: ""
 
         // One-time MIUI guidance if battery optimization still applies.
@@ -472,6 +477,48 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 /** Pick the look of the app; the choice is kept across launches. */
+/** Three text sizes, enough to matter without a slider. */
+@Composable
+private fun FontDialog(
+    palette: Palette,
+    current: Float,
+    onPick: (Float) -> Unit,
+    onClose: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = palette.drawerBg,
+        title = { Text("حجم الخط", color = palette.text) },
+        text = {
+            Column {
+                listOf(
+                    0.85f to "صغير",
+                    1f to "عادي",
+                    1.2f to "كبير"
+                ).forEach { (scale, label) ->
+                    val selected = kotlin.math.abs(scale - current) < 0.01f
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) palette.selectedRow else Color.Transparent)
+                            .clickable { onPick(scale) }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            label, color = palette.text,
+                            fontSize = (16 * scale).sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("تم") } }
+    )
+}
+
 /** Finds a word across every saved conversation and jumps to it. */
 @Composable
 private fun SearchDialog(
@@ -662,9 +709,32 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     var showThemes by remember { mutableStateOf(false) }
     var showInstructions by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var showFont by remember { mutableStateOf(false) }
+    var showServers by remember { mutableStateOf(false) }
+    var showBackup by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+    val createDoc = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val content = pendingExport
+        if (uri != null && content != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use {
+                    it.write(content.toByteArray())
+                }
+                Toast.makeText(context, "اتحفظت", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "مش قادر أكتب الملف", Toast.LENGTH_SHORT).show()
+            }
+        }
+        pendingExport = null
+    }
     val themeId by ThemeBus.selected.collectAsState()
     val darkMode by ThemeBus.darkMode.collectAsState()
     val searching by ServerBus.searching.collectAsState()
+    val fontScale by UiPrefs.fontScale.collectAsState()
+    val servers by ServerBus.found.collectAsState()
+    val currentHost by ServerBus.current.collectAsState()
     val serverStatus by ServerBus.status.collectAsState()
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
@@ -751,6 +821,17 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
+                    if (servers.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showServers = true }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("اختيار السيرفر", fontSize = 15.sp, color = palette.text)
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -768,6 +849,24 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("بحث في المحادثات", fontSize = 15.sp, color = palette.text)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showFont = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("حجم الخط", fontSize = 15.sp, color = palette.text)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showBackup = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("نسخة احتياطية وتصدير", fontSize = 15.sp, color = palette.text)
                     }
                     Row(
                         modifier = Modifier
@@ -868,6 +967,111 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
 
     if (showAbout) {
         AboutDialog(palette = palette, onClose = { showAbout = false })
+    }
+
+    if (showBackup) {
+        AlertDialog(
+            onDismissRequest = { showBackup = false },
+            containerColor = palette.drawerBg,
+            title = { Text("نسخة احتياطية", color = palette.text) },
+            text = {
+                Column {
+                    Text(
+                        "هتختار مكان الحفظ من نافذة أندرويد — تقدر تختار درايف أو أي مكان تاني.",
+                        color = palette.muted, fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "نسخة كاملة لكل المحادثات",
+                        color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                pendingExport = db.exportAll()
+                                showBackup = false
+                                createDoc.launch("q-unlimited-backup.json")
+                            }
+                            .padding(vertical = 10.dp)
+                    )
+                    Text(
+                        "تصدير المحادثة الحالية",
+                        color = palette.text, fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                val id = ChatBus.currentConversationId.value
+                                if (id != null) {
+                                    pendingExport = db.exportConversation(id)
+                                    showBackup = false
+                                    createDoc.launch("q-unlimited-chat.json")
+                                } else {
+                                    Toast.makeText(context, "افتح محادثة الأول", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(vertical = 10.dp)
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showBackup = false }) { Text("إغلاق") } }
+        )
+    }
+
+    if (showServers) {
+        AlertDialog(
+            onDismissRequest = { showServers = false },
+            containerColor = palette.drawerBg,
+            title = { Text("اختيار السيرفر", color = palette.text) },
+            text = {
+                Column {
+                    (listOf(currentHost) + servers).filter { it.isNotBlank() }.distinct()
+                        .forEach { host ->
+                            val selected = host == currentHost
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) palette.selectedRow else Color.Transparent)
+                                    .clickable {
+                                        ServerBus.current.value = host
+                                        context.getSharedPreferences(
+                                            "qwenchat", android.content.Context.MODE_PRIVATE
+                                        ).edit().putString("server_host", host).apply()
+                                        showServers = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    if (selected) "✓ $host" else host,
+                                    color = palette.text, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    Text(
+                        "استخدم «ابحث عن سيرفر تاني» عشان يجيب سيرفرات شغالة تانية.",
+                        color = palette.muted, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 10.dp)
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showServers = false }) { Text("إغلاق") } }
+        )
+    }
+
+    if (showFont) {
+        FontDialog(
+            palette = palette,
+            current = fontScale,
+            onPick = { picked ->
+                UiPrefs.fontScale.value = picked
+                context.getSharedPreferences("qwenchat", android.content.Context.MODE_PRIVATE)
+                    .edit().putFloat("font_scale", picked).apply()
+                showFont = false
+            },
+            onClose = { showFont = false }
+        )
     }
 
     if (showSearch) {
@@ -1124,6 +1328,14 @@ private fun ChatScreen(
     val waitingSince by ChatBus.waitingSince.collectAsState()
     val waitingConvId by ChatBus.waitingConversationId.collectAsState()
     var input by remember { mutableStateOf("") }
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+        if (!spoken.isNullOrBlank()) input = (input + " " + spoken).trim()
+    }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val listState = rememberLazyListState()
     val waitingHere = waitingSince != 0L && waitingConvId == currentId
@@ -1296,6 +1508,31 @@ private fun ChatScreen(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
+                        .clickable(enabled = waitingSince == 0L) {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                )
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "اتكلم وأنا هكتب")
+                            }
+                            try {
+                                micLauncher.launch(intent)
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context, "مفيش تطبيق تحويل كلام على الجهاز", Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🎤", fontSize = 16.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
                         .background(if (canSend) palette.sendBg else palette.sendDisabledBg)
                         .clickable(enabled = canSend) {
                             onSend(input)
@@ -1318,6 +1555,7 @@ private fun ChatScreen(
 private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: androidx.compose.ui.unit.Dp) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scale by UiPrefs.fontScale.collectAsState()
     var copied by remember(msg.id) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -1347,8 +1585,8 @@ private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: andr
                 SelectionContainer {
                     Text(
                         msg.text,
-                        fontSize = 16.sp,
-                        lineHeight = 24.sp,
+                        fontSize = (16 * scale).sp,
+                        lineHeight = (24 * scale).sp,
                         color = palette.text
                     )
                 }
@@ -1369,8 +1607,8 @@ private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: andr
             SelectionContainer {
                 Text(
                     msg.text,
-                    fontSize = 16.sp,
-                    lineHeight = 26.sp,
+                    fontSize = (16 * scale).sp,
+                    lineHeight = (26 * scale).sp,
                     color = if (msg.role == "error") palette.error else palette.text,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )

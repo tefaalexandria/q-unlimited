@@ -162,6 +162,56 @@ class ChatDb(context: Context) :
         return out
     }
 
+    /** One conversation as a JSON document the user can save anywhere. */
+    fun exportConversation(id: Long): String {
+        val conv = loadConversations().firstOrNull { it.id == id }
+        val messages = loadMessages(id)
+        val arr = org.json.JSONArray()
+        messages.forEach { m ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("role", m.role)
+                    .put("text", m.text)
+                    .put("ts", m.ts)
+            )
+        }
+        return org.json.JSONObject()
+            .put("app", "Q unlimited")
+            .put("title", conv?.title ?: "محادثة")
+            .put("exported_at", System.currentTimeMillis())
+            .put("messages", arr)
+            .toString(2)
+    }
+
+    /** Every conversation and message, for a full backup. */
+    fun exportAll(): String {
+        val convs = org.json.JSONArray()
+        loadConversations().forEach { conv ->
+            val messages = org.json.JSONArray()
+            loadMessages(conv.id).forEach { m ->
+                messages.put(
+                    org.json.JSONObject()
+                        .put("role", m.role)
+                        .put("text", m.text)
+                        .put("ts", m.ts)
+                )
+            }
+            convs.put(
+                org.json.JSONObject()
+                    .put("title", conv.title)
+                    .put("created_at", conv.createdAt)
+                    .put("pinned", conv.pinned)
+                    .put("archived", conv.archived)
+                    .put("messages", messages)
+            )
+        }
+        return org.json.JSONObject()
+            .put("app", "Q unlimited")
+            .put("exported_at", System.currentTimeMillis())
+            .put("conversations", convs)
+            .toString(2)
+    }
+
     fun setPinned(id: Long, pinned: Boolean) {
         writableDatabase.update(
             "conversations",

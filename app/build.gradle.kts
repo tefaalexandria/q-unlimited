@@ -14,8 +14,8 @@ android {
         applicationId = "com.tefaalexandria.qwenchat2"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.5"
+        versionCode = 10
+        versionName = "1.6"
     }
 
     signingConfigs {
