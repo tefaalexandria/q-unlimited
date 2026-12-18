@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -471,6 +472,63 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 /** Pick the look of the app; the choice is kept across launches. */
+/** Finds a word across every saved conversation and jumps to it. */
+@Composable
+private fun SearchDialog(
+    palette: Palette,
+    db: ChatDb,
+    onOpen: (Long) -> Unit,
+    onClose: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val hits = remember(query) {
+        if (query.trim().length < 2) emptyList() else db.searchMessages(query)
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = palette.drawerBg,
+        title = { Text("بحث في المحادثات", color = palette.text) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = TextStyle(color = palette.text, fontSize = 14.sp),
+                    placeholder = { Text("اكتب كلمة…", color = palette.muted, fontSize = 14.sp) }
+                )
+                Spacer(Modifier.height(10.dp))
+                if (query.trim().length >= 2 && hits.isEmpty()) {
+                    Text("مفيش نتايج.", color = palette.muted, fontSize = 13.sp)
+                }
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    items(hits, key = { it.conversationId.toString() + it.ts }) { hit ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onOpen(hit.conversationId) }
+                                .padding(vertical = 8.dp, horizontal = 6.dp)
+                        ) {
+                            Text(
+                                hit.conversationTitle, color = palette.text,
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                hit.text.replace("\n", " "), color = palette.muted,
+                                fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("إغلاق") } }
+    )
+}
+
 /** Long-lived instructions added to every prompt. */
 @Composable
 private fun InstructionsDialog(
@@ -603,6 +661,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     var showAbout by remember { mutableStateOf(false) }
     var showThemes by remember { mutableStateOf(false) }
     var showInstructions by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
     val themeId by ThemeBus.selected.collectAsState()
     val darkMode by ThemeBus.darkMode.collectAsState()
     val searching by ServerBus.searching.collectAsState()
@@ -704,6 +763,15 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable { showSearch = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("بحث في المحادثات", fontSize = 15.sp, color = palette.text)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
                             .clickable { showThemes = true }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -745,6 +813,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                                 onOpen = { openAndClose(conv.id) },
                                 onRename = { renameTarget = conv },
                                 onArchiveToggle = { db.setArchived(conv.id, true) },
+                                onPinToggle = { db.setPinned(conv.id, !conv.pinned) },
                                 onDelete = { deleteTarget = conv }
                             )
                         }
@@ -778,6 +847,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                                         onOpen = { openAndClose(conv.id) },
                                         onRename = { renameTarget = conv },
                                         onArchiveToggle = { db.setArchived(conv.id, false) },
+                                        onPinToggle = { db.setPinned(conv.id, !conv.pinned) },
                                         onDelete = { deleteTarget = conv }
                                     )
                                 }
@@ -798,6 +868,19 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
 
     if (showAbout) {
         AboutDialog(palette = palette, onClose = { showAbout = false })
+    }
+
+    if (showSearch) {
+        SearchDialog(
+            palette = palette,
+            db = db,
+            onOpen = { id ->
+                showSearch = false
+                scope.launch { drawerState.close() }
+                db.openConversation(id)
+            },
+            onClose = { showSearch = false }
+        )
     }
 
     if (showInstructions) {
@@ -947,6 +1030,7 @@ private fun ConversationRow(
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onArchiveToggle: () -> Unit,
+    onPinToggle: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -971,6 +1055,9 @@ private fun ConversationRow(
         if (waiting) {
             Text("بيجهّز…", fontSize = 12.sp, color = palette.muted)
         }
+        if (conv.pinned) {
+            Text("📌", fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+        }
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(36.dp)) {
                 Icon(IconDots, "خيارات", tint = palette.muted, modifier = Modifier.size(20.dp))
@@ -979,6 +1066,10 @@ private fun ConversationRow(
                 DropdownMenuItem(
                     text = { Text("إعادة تسمية") },
                     onClick = { menuOpen = false; onRename() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (conv.pinned) "إلغاء التثبيت" else "تثبيت فوق") },
+                    onClick = { menuOpen = false; onPinToggle() }
                 )
                 DropdownMenuItem(
                     text = { Text(if (conv.archived) "إلغاء الأرشفة" else "أرشفة") },
@@ -993,6 +1084,33 @@ private fun ConversationRow(
     }
 }
 
+/** A few ready questions for a brand-new chat. */
+@Composable
+private fun SuggestionChips(palette: Palette, onPick: (String) -> Unit) {
+    val ideas = listOf(
+        "اشرحلي حاجة ببساطة",
+        "اكتبلي رسالة شغل",
+        "ساعدني في Excel",
+        "اقترح فكرة مشروع صغير"
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ideas.forEach { idea ->
+            Text(
+                idea,
+                fontSize = 14.sp,
+                color = palette.text,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.inputBg)
+                    .border(1.dp, palette.inputBorder, RoundedCornerShape(18.dp))
+                    .clickable { onPick(idea) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatScreen(
     palette: Palette,
@@ -1072,6 +1190,8 @@ private fun ChatScreen(
                         lineHeight = 21.sp,
                         color = palette.muted
                     )
+                    Spacer(Modifier.height(22.dp))
+                    SuggestionChips(palette) { picked -> onSend(picked) }
                 }
             } else {
                 LazyColumn(
@@ -1233,7 +1353,15 @@ private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: andr
                     )
                 }
             }
-            CopyAction(palette, copied) { copy() }
+            CopyAction(palette, copied, { copy() }) {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, msg.text)
+                }
+                try {
+                    context.startActivity(Intent.createChooser(send, "مشاركة الرد"))
+                } catch (e: Exception) { /* nothing to share with */ }
+            }
         }
     } else {
         // Assistant: plain full-width text, no bubble + copy action row
@@ -1247,17 +1375,31 @@ private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: andr
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
-            CopyAction(palette, copied) { copy() }
+            CopyAction(palette, copied, { copy() }) {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, msg.text)
+                }
+                try {
+                    context.startActivity(Intent.createChooser(send, "مشاركة الرد"))
+                } catch (e: Exception) { /* nothing to share with */ }
+            }
         }
     }
 }
 
 @Composable
-private fun CopyAction(palette: Palette, copied: Boolean, onCopy: () -> Unit) {
+private fun CopyAction(
+    palette: Palette,
+    copied: Boolean,
+    onCopy: () -> Unit,
+    onShare: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier
             .padding(top = 2.dp)
-            .alpha(if (copied) 1f else 0.85f)
+            .alpha(if (copied) 1f else 0.85f),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
             Icon(
@@ -1265,6 +1407,17 @@ private fun CopyAction(palette: Palette, copied: Boolean, onCopy: () -> Unit) {
                 contentDescription = "نسخ",
                 tint = palette.muted,
                 modifier = Modifier.size(17.dp)
+            )
+        }
+        if (onShare != null) {
+            Text(
+                "مشاركة",
+                fontSize = 12.sp,
+                color = palette.muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onShare() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
     }

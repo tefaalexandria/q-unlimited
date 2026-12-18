@@ -19,7 +19,16 @@ data class Conversation(
     val title: String,
     val createdAt: Long,
     val updatedAt: Long,
-    val archived: Boolean
+    val archived: Boolean,
+    val pinned: Boolean = false
+)
+
+/** One message found by the conversation search. */
+data class SearchHit(
+    val conversationId: Long,
+    val conversationTitle: String,
+    val text: String,
+    val ts: Long
 )
 
 /** In-memory mirror of the DB so the UI updates live while the service works. */
@@ -37,7 +46,7 @@ object ChatBus {
 }
 
 class ChatDb(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "qwenchat.db", null, 2) {
+    SQLiteOpenHelper(context.applicationContext, "qwenchat.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -45,7 +54,7 @@ class ChatDb(context: Context) :
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
                 "title TEXT NOT NULL DEFAULT '', " +
                 "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
-                "archived INTEGER NOT NULL DEFAULT 0)"
+                "archived INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0)"
         )
         db.execSQL(
             "CREATE TABLE messages (" +
@@ -57,6 +66,9 @@ class ChatDb(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        }
         if (oldVersion < 2) {
             // v1 -> v2: multi-conversation. Existing single history becomes
             // the first conversation so nothing is lost on update.
@@ -134,15 +146,46 @@ class ChatDb(context: Context) :
         val out = mutableListOf<Conversation>()
         readableDatabase.query(
             "conversations",
-            arrayOf("id", "title", "created_at", "updated_at", "archived"),
-            null, null, null, null, "updated_at DESC"
+            arrayOf("id", "title", "created_at", "updated_at", "archived", "pinned"),
+            null, null, null, null, "pinned DESC, updated_at DESC"
         ).use { c ->
             while (c.moveToNext()) {
                 out.add(
                     Conversation(
                         c.getLong(0),
                         c.getString(1).ifBlank { "محادثة جديدة" },
-                        c.getLong(2), c.getLong(3), c.getInt(4) != 0
+                        c.getLong(2), c.getLong(3), c.getInt(4) != 0, c.getInt(5) != 0
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    fun setPinned(id: Long, pinned: Boolean) {
+        writableDatabase.update(
+            "conversations",
+            ContentValues().apply { put("pinned", if (pinned) 1 else 0) },
+            "id=?", arrayOf(id.toString())
+        )
+        refreshConversations()
+    }
+
+    /** Every message matching [query], newest first, with its conversation. */
+    fun searchMessages(query: String, limit: Int = 60): List<SearchHit> {
+        val out = mutableListOf<SearchHit>()
+        val like = "%" + query.trim() + "%"
+        readableDatabase.rawQuery(
+            "SELECT m.id, m.conversation_id, m.role, m.text, m.ts, c.title " +
+                "FROM messages m JOIN conversations c ON c.id = m.conversation_id " +
+                "WHERE m.text LIKE ? ORDER BY m.ts DESC LIMIT ?",
+            arrayOf(like, limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    SearchHit(
+                        c.getLong(1), c.getString(5).ifBlank { "محادثة" },
+                        c.getString(3), c.getLong(4)
                     )
                 )
             }
