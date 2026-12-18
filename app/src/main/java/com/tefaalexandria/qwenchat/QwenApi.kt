@@ -17,6 +17,9 @@ class EventLostException(message: String) : QwenException(message)
 /** Server closed the request without sending any text; safe to resubmit. */
 class EmptyReplyException(message: String) : QwenException(message)
 
+/** The user asked to stop generating. */
+class StoppedException(message: String) : QwenException(message)
+
 data class ReplyResult(val text: String, val tokens: Int)
 
 /**
@@ -38,6 +41,9 @@ object QwenApi {
     private const val MAX_EMPTY_RETRIES = 2
 
     @Volatile private var resolvedHost: String? = null
+
+    /** Set by the Stop button; checked while the reply streams in. */
+    @Volatile var stopRequested: Boolean = false
 
     private fun base(): String = "https://${host()}/gradio_api/call"
 
@@ -144,6 +150,7 @@ object QwenApi {
         BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
             var line: String?
             while (reader.readLine().also { line = it } != null) {
+                if (stopRequested) throw StoppedException("اتوقف بناءً على طلبك.")
                 val l = line!!.trim()
                 when {
                     l.startsWith("event:") -> {

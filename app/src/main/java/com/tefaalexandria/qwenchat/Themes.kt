@@ -147,4 +147,7 @@ fun paletteFor(id: String?, dark: Boolean): Palette {
 /** Selected theme id, shared with the composables. */
 object ThemeBus {
     val selected = MutableStateFlow("chatgpt")
+
+    /** "auto", "light" or "dark". */
+    val darkMode = MutableStateFlow("auto")
 }

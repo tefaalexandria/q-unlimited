@@ -231,6 +231,7 @@ class MainActivity : ComponentActivity() {
         // Restore the chosen look before the first frame.
         val prefs = getSharedPreferences("qwenchat", MODE_PRIVATE)
         ThemeBus.selected.value = prefs.getString("theme", "chatgpt") ?: "chatgpt"
+        ThemeBus.darkMode.value = prefs.getString("dark_mode", "auto") ?: "auto"
         ServerBus.current.value = prefs.getString("server_host", "") ?: ""
 
         // One-time MIUI guidance if battery optimization still applies.
@@ -255,7 +256,12 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val dark = isSystemInDarkTheme()
+            val mode by ThemeBus.darkMode.collectAsState()
+            val dark = when (mode) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
+            }
             val themeId by ThemeBus.selected.collectAsState()
             val palette = paletteFor(themeId, dark)
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
@@ -303,7 +309,13 @@ class MainActivity : ComponentActivity() {
         val history = ChatBus.messages.value
             .filter { it.role == "user" || it.role == "assistant" }
             .takeLast(4)
+        val instructions = getSharedPreferences("qwenchat", MODE_PRIVATE)
+            .getString("instructions", "").orEmpty().trim()
         val prompt = buildString {
+            if (instructions.isNotEmpty()) {
+                append("تعليمات دائمة من صاحب التطبيق، اتبعها في كل رد:\n")
+                append(instructions).append("\n\n")
+            }
             if (history.isNotEmpty()) {
                 append("دي محادثتنا اللي فاتت:\n")
                 for (m in history) {
@@ -459,14 +471,90 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 /** Pick the look of the app; the choice is kept across launches. */
+/** Long-lived instructions added to every prompt. */
 @Composable
-private fun ThemeDialog(palette: Palette, current: String, onPick: (String) -> Unit, onClose: () -> Unit) {
+private fun InstructionsDialog(
+    palette: Palette,
+    initial: String,
+    onSave: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = palette.drawerBg,
+        title = { Text("تعليمات دائمة", color = palette.text) },
+        text = {
+            Column {
+                Text(
+                    "الكلام ده بيتبعت مع كل رسالة — استخدمه لتحديد طول الرد أو أسلوبه.",
+                    color = palette.muted, fontSize = 13.sp, lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().height(150.dp),
+                    textStyle = TextStyle(color = palette.text, fontSize = 14.sp),
+                    placeholder = {
+                        Text(
+                            "مثال: خلّي الردود قصيرة ومباشرة، وبالعامية المصرية.",
+                            color = palette.muted, fontSize = 13.sp
+                        )
+                    }
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text.trim()) }) { Text("حفظ") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { text = ""; onSave("") }) { Text("مسح") }
+                TextButton(onClick = onClose) { Text("إلغاء") }
+            }
+        }
+    )
+}
+
+@Composable
+private fun ThemeDialog(
+    palette: Palette,
+    current: String,
+    darkMode: String,
+    onPick: (String) -> Unit,
+    onDarkMode: (String) -> Unit,
+    onClose: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = palette.drawerBg,
         title = { Text("الثيم", color = palette.text) },
         text = {
             Column {
+                val modeLabel = when (darkMode) {
+                    "light" -> "نهاري"
+                    "dark" -> "ليلي"
+                    else -> "تلقائي (زي النظام)"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.selectedRow)
+                        .clickable {
+                            onDarkMode(
+                                when (darkMode) {
+                                    "auto" -> "light"
+                                    "light" -> "dark"
+                                    else -> "auto"
+                                }
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("الوضع: $modeLabel", color = palette.text, fontSize = 15.sp)
+                }
+                Spacer(Modifier.height(10.dp))
                 AppThemes.forEach { theme ->
                     val selected = theme.id == current
                     Row(
@@ -514,7 +602,9 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     var showBatteryHelp by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showThemes by remember { mutableStateOf(false) }
+    var showInstructions by remember { mutableStateOf(false) }
     val themeId by ThemeBus.selected.collectAsState()
+    val darkMode by ThemeBus.darkMode.collectAsState()
     val searching by ServerBus.searching.collectAsState()
     val serverStatus by ServerBus.status.collectAsState()
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
@@ -601,6 +691,15 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                             serverStatus, fontSize = 12.sp, color = palette.muted,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showInstructions = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("تعليمات دائمة", fontSize = 15.sp, color = palette.text)
                     }
                     Row(
                         modifier = Modifier
@@ -701,10 +800,30 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
         AboutDialog(palette = palette, onClose = { showAbout = false })
     }
 
+    if (showInstructions) {
+        InstructionsDialog(
+            palette = palette,
+            initial = context.getSharedPreferences("qwenchat", android.content.Context.MODE_PRIVATE)
+                .getString("instructions", "").orEmpty(),
+            onSave = { text ->
+                context.getSharedPreferences("qwenchat", android.content.Context.MODE_PRIVATE)
+                    .edit().putString("instructions", text).apply()
+                showInstructions = false
+            },
+            onClose = { showInstructions = false }
+        )
+    }
+
     if (showThemes) {
         ThemeDialog(
             palette = palette,
             current = themeId,
+            darkMode = darkMode,
+            onDarkMode = { picked ->
+                ThemeBus.darkMode.value = picked
+                context.getSharedPreferences("qwenchat", android.content.Context.MODE_PRIVATE)
+                    .edit().putString("dark_mode", picked).apply()
+            },
             onPick = { picked ->
                 ThemeBus.selected.value = picked
                 context.getSharedPreferences("qwenchat", android.content.Context.MODE_PRIVATE)
@@ -881,6 +1000,7 @@ private fun ChatScreen(
     onNewChat: () -> Unit,
     onSend: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val messages by ChatBus.messages.collectAsState()
     val currentId by ChatBus.currentConversationId.collectAsState()
     val waitingSince by ChatBus.waitingSince.collectAsState()
@@ -968,12 +1088,25 @@ private fun ChatScreen(
                             val secs = ((now - waitingSince) / 1000).coerceAtLeast(0)
                             val label = if (secs < 60) "بيفكر… ($secs ثانية)"
                             else "بيفكر… (${secs / 60} دقيقة و${secs % 60} ثانية)"
-                            Text(
-                                label,
-                                fontSize = 15.sp,
-                                color = palette.muted,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    label,
+                                    fontSize = 15.sp,
+                                    color = palette.muted,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    "إيقاف",
+                                    fontSize = 14.sp,
+                                    color = palette.error,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { ChatService.stop(context) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }

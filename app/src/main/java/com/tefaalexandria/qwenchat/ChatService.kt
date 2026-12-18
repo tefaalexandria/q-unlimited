@@ -41,14 +41,10 @@ class ChatService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            running.set(false)
-            releaseWakeLock()
-            db.clearPending()
-            ChatBus.waitingSince.value = 0L
-            ChatBus.waitingConversationId.value = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+            // Ask the streaming code to stop; it saves whatever arrived and
+            // then closes the service itself.
+            QwenApi.stopRequested = true
+            return START_STICKY
         }
         val convId = db.pendingConversationId()
         startForegroundCompat(waitingNotification(convId))
@@ -67,6 +63,7 @@ class ChatService : Service() {
             // A request is already in flight; do not start a duplicate.
             return START_STICKY
         }
+        QwenApi.stopRequested = false
         acquireWakeLock()
         val existingEvent = db.pendingEvent()
         scope.launch {
@@ -102,6 +99,13 @@ class ChatService : Service() {
                     )
                 }
                 db.addMessage(targetConversation(convId), "assistant", reply)
+                finish(success = true, convId = convId)
+            } catch (e: StoppedException) {
+                val partial = db.pendingPartial().orEmpty().trim()
+                db.addMessage(
+                    targetConversation(convId), "assistant",
+                    if (partial.isEmpty()) "(اتوقف قبل ما يبدأ الرد)" else partial + "\n\n(اتوقف)"
+                )
                 finish(success = true, convId = convId)
             } catch (e: QwenException) {
                 db.addMessage(targetConversation(convId), "error", e.message ?: "حصل خطأ غير معروف.")
