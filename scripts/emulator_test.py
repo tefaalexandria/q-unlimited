@@ -169,18 +169,21 @@ def main():
     root = dump()
     field = edit_field(root)
     if not field:
-        print("FAIL: no input field found", flush=True)
-        shot("03_no_input.png")
-        return 1
-    tap(field)
+        # Compose does not always expose the text field as an EditText; tap
+        # the input pill by position instead (it sits just above the nav bar).
+        w, h = screen_size()
+        adb("shell", "input", "tap", str(w // 2), str(int(h * 0.93)))
+    else:
+        tap(field)
     time.sleep(1)
     adb("shell", "input", "text", "hello")
     time.sleep(1)
     root = dump()
     send = find(root, desc="إرسال")
     if not (send and tap(send)):
-        print("WARN: send button not found by description; trying Enter", flush=True)
-        adb("shell", "input", "keyevent", "66")
+        w, h = screen_size()
+        adb("shell", "input", "tap", str(int(w * 0.14)), str(int(h * 0.92)))
+        print("WARN: send button tapped by position", flush=True)
     time.sleep(2)
     shot("03_sent.png")
 

@@ -919,7 +919,7 @@ private fun ChatScreen(
                 Icon(IconMenu, "المحادثات", tint = palette.text)
             }
             Text(
-                "Qwen4",
+                "Q unlimited",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text,
