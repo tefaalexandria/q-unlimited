@@ -11,11 +11,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.tefaalexandria.qwenchat2"
+        applicationId = "com.tefaalexandria.qunlimited"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.7"
+        versionCode = 12
+        versionName = "1.8"
     }
 
     signingConfigs {

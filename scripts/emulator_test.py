@@ -12,7 +12,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-PKG = "com.tefaalexandria.qwenchat2"
+PKG = "com.tefaalexandria.qunlimited"
 ACT = "com.tefaalexandria.qwenchat.MainActivity"
 OUT = os.environ.get("OUT_DIR", "artifacts")
 WAIT_SECONDS = int(os.environ.get("WAIT_SECONDS", "240"))

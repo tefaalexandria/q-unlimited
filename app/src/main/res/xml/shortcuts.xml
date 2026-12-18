@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_new_chat_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.tefaalexandria.qwenchat2"
+            android:targetPackage="com.tefaalexandria.qunlimited"
             android:targetClass="com.tefaalexandria.qwenchat.MainActivity">
             <extra
                 android:name="new_chat"
