@@ -130,52 +130,6 @@ private fun latestReleaseTag(): String? = try {
     null
 }
 
-/** ChatGPT-like palette, light + dark following the system theme. */
-private data class Palette(
-    val bg: Color,
-    val text: Color,
-    val muted: Color,
-    val userBubble: Color,
-    val inputBg: Color,
-    val inputBorder: Color,
-    val sendBg: Color,
-    val sendIcon: Color,
-    val sendDisabledBg: Color,
-    val drawerBg: Color,
-    val selectedRow: Color,
-    val error: Color
-)
-
-private val LightPalette = Palette(
-    bg = Color(0xFFFFFFFF),
-    text = Color(0xFF0D0D0D),
-    muted = Color(0xFF5D5D5D),
-    userBubble = Color(0xFFF4F4F4),
-    inputBg = Color(0xFFF4F4F4),
-    inputBorder = Color(0xFFE5E5E5),
-    sendBg = Color(0xFF0D0D0D),
-    sendIcon = Color(0xFFFFFFFF),
-    sendDisabledBg = Color(0xFFD7D7D7),
-    drawerBg = Color(0xFFF9F9F9),
-    selectedRow = Color(0xFFECECEC),
-    error = Color(0xFFB3261E)
-)
-
-private val DarkPalette = Palette(
-    bg = Color(0xFF212121),
-    text = Color(0xFFECECEC),
-    muted = Color(0xFFB4B4B4),
-    userBubble = Color(0xFF2F2F2F),
-    inputBg = Color(0xFF2F2F2F),
-    inputBorder = Color(0xFF424242),
-    sendBg = Color(0xFFFFFFFF),
-    sendIcon = Color(0xFF0D0D0D),
-    sendDisabledBg = Color(0xFF424242),
-    drawerBg = Color(0xFF171717),
-    selectedRow = Color(0xFF2F2F2F),
-    error = Color(0xFFF2B8B5)
-)
-
 // ---- small stroke icons (ChatGPT-style outline), drawn locally ----
 private fun strokeIcon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
@@ -285,8 +239,12 @@ class MainActivity : ComponentActivity() {
             if (!ChatBus.serviceRunning) ChatService.start(this)
         }
 
-        // One-time MIUI guidance if battery optimization still applies.
+        // Restore the chosen look before the first frame.
         val prefs = getSharedPreferences("qwenchat", MODE_PRIVATE)
+        ThemeBus.selected.value = prefs.getString("theme", "chatgpt") ?: "chatgpt"
+        ServerBus.current.value = prefs.getString("server_host", "") ?: ""
+
+        // One-time MIUI guidance if battery optimization still applies.
         val pm = getSystemService(PowerManager::class.java)
         if (!prefs.getBoolean("battery_help_shown", false) &&
             pm != null && !pm.isIgnoringBatteryOptimizations(packageName)
@@ -309,7 +267,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val dark = isSystemInDarkTheme()
-            val palette = if (dark) DarkPalette else LightPalette
+            val themeId by ThemeBus.selected.collectAsState()
+            val palette = paletteFor(themeId, dark)
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(modifier = Modifier.fillMaxSize(), color = palette.bg) {
@@ -489,6 +448,49 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+/** Pick the look of the app; the choice is kept across launches. */
+@Composable
+private fun ThemeDialog(palette: Palette, current: String, onPick: (String) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = palette.drawerBg,
+        title = { Text("الثيم", color = palette.text) },
+        text = {
+            Column {
+                AppThemes.forEach { theme ->
+                    val selected = theme.id == current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) palette.selectedRow else Color.Transparent)
+                            .clickable { onPick(theme.id) }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(theme.dark.accent)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            theme.label, color = palette.text, fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                        if (selected) {
+                            Spacer(Modifier.width(8.dp))
+                            Text("✓", color = palette.accent, fontSize = 15.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("تم") } }
+    )
+}
+
 @Composable
 private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     val context = LocalContext.current
@@ -501,6 +503,10 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     var showArchived by remember { mutableStateOf(false) }
     var showBatteryHelp by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showThemes by remember { mutableStateOf(false) }
+    val themeId by ThemeBus.selected.collectAsState()
+    val searching by ServerBus.searching.collectAsState()
+    val serverStatus by ServerBus.status.collectAsState()
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
 
@@ -525,7 +531,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "Qwen4", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            "Q unlimited", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             color = palette.text
                         )
                         IconButton(onClick = { openAndClose(null) }) {
@@ -557,6 +563,43 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                             "منع وقوف الرد في الخلفية (MIUI)",
                             fontSize = 15.sp, color = palette.text
                         )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !searching) {
+                                scope.launch {
+                                    val host = findWorkingServer()
+                                    if (host != null) {
+                                        ServerBus.current.value = host
+                                        context.getSharedPreferences(
+                                            "qwenchat", android.content.Context.MODE_PRIVATE
+                                        ).edit().putString("server_host", host).apply()
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (searching) "بيدور على سيرفر…" else "ابحث عن سيرفر تاني",
+                            fontSize = 15.sp, color = palette.text
+                        )
+                    }
+                    if (serverStatus.isNotBlank()) {
+                        Text(
+                            serverStatus, fontSize = 12.sp, color = palette.muted,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showThemes = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("الثيم", fontSize = 15.sp, color = palette.text)
                     }
                     Row(
                         modifier = Modifier
@@ -646,6 +689,19 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
 
     if (showAbout) {
         AboutDialog(palette = palette, onClose = { showAbout = false })
+    }
+
+    if (showThemes) {
+        ThemeDialog(
+            palette = palette,
+            current = themeId,
+            onPick = { picked ->
+                ThemeBus.selected.value = picked
+                context.getSharedPreferences("qwenchat", android.content.Context.MODE_PRIVATE)
+                    .edit().putString("theme", picked).apply()
+            },
+            onClose = { showThemes = false }
+        )
     }
 
     if (showBatteryHelp) {

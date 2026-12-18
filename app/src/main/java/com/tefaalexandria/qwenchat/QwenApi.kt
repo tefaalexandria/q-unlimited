@@ -41,7 +41,11 @@ object QwenApi {
 
     private fun base(): String = "https://${host()}/gradio_api/call"
 
+    /** Last known host, used when nothing else is selected yet. */
+    fun defaultHost(): String = FALLBACK_HOST
+
     private fun host(): String {
+        ServerBus.current.value.takeIf { it.isNotBlank() }?.let { return it }
         resolvedHost?.let { return it }
         val found = try {
             val conn = URL("https://huggingface.co/api/spaces/$SPACE_ID")
@@ -81,6 +85,7 @@ object QwenApi {
             JSONObject(text).optString("event_id")
         } catch (e: Exception) { "" }
         if (eventId.isBlank()) throw QwenException("السيرفر ما بعتش رقم للطلب. جرّب تاني.")
+        if (ServerBus.current.value.isBlank()) ServerBus.current.value = host()
         return eventId
     }
 
