@@ -178,11 +178,16 @@ def main():
     time.sleep(1)
     adb("shell", "input", "text", "hello")
     time.sleep(1)
+    # Hide the keyboard first so the input row drops back to the bottom.
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
     root = dump()
     send = find(root, desc="إرسال")
-    if not (send and tap(send)):
+    if send and tap(send):
+        print("send tapped by description", flush=True)
+    else:
         w, h = screen_size()
-        adb("shell", "input", "tap", str(int(w * 0.14)), str(int(h * 0.92)))
+        adb("shell", "input", "tap", str(int(w * 0.11)), str(int(h * 0.92)))
         print("WARN: send button tapped by position", flush=True)
     time.sleep(2)
     shot("03_sent.png")

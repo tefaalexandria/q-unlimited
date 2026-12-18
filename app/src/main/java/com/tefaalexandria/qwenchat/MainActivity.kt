@@ -102,9 +102,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** Public repo shown on the About screen. */
-internal const val REPO_URL = "https://github.com/tefaalexandria/qwen-chat"
+internal const val REPO_URL = "https://github.com/tefaalexandria/q-unlimited"
 internal const val RELEASES_API =
-    "https://api.github.com/repos/tefaalexandria/qwen-chat/releases/latest"
+    "https://api.github.com/repos/tefaalexandria/q-unlimited/releases/latest"
 
 private fun appVersion(context: android.content.Context): String = try {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "؟"
