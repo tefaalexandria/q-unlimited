@@ -795,7 +795,6 @@ private fun ChatRoot(
     var showInstructions by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFont by remember { mutableStateOf(false) }
-    var showServers by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var showComparePicker by remember { mutableStateOf(false) }
@@ -821,11 +820,7 @@ private fun ChatRoot(
     }
     val themeId by ThemeBus.selected.collectAsState()
     val darkMode by ThemeBus.darkMode.collectAsState()
-    val searching by ServerBus.searching.collectAsState()
     val fontScale by UiPrefs.fontScale.collectAsState()
-    val servers by ServerBus.found.collectAsState()
-    val currentHost by ServerBus.current.collectAsState()
-    val serverStatus by ServerBus.status.collectAsState()
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
 
@@ -874,57 +869,6 @@ private fun ChatRoot(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showBatteryHelp = true }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "منع وقوف الرد في الخلفية (MIUI)",
-                            fontSize = 15.sp, color = palette.text
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !searching) {
-                                scope.launch {
-                                    val host = findWorkingServer()
-                                    if (host != null) {
-                                        ServerBus.current.value = host
-                                        context.getSharedPreferences(
-                                            "qwenchat", android.content.Context.MODE_PRIVATE
-                                        ).edit().putString("server_host", host).apply()
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            if (searching) "بيدور على سيرفر…" else "ابحث عن سيرفر تاني",
-                            fontSize = 15.sp, color = palette.text
-                        )
-                    }
-                    if (serverStatus.isNotBlank()) {
-                        Text(
-                            serverStatus, fontSize = 12.sp, color = palette.muted,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                    if (servers.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showServers = true }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("اختيار السيرفر", fontSize = 15.sp, color = palette.text)
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
                             .clickable { showModels = true }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -950,6 +894,18 @@ private fun ChatRoot(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("مقارنة النماذج", fontSize = 15.sp, color = palette.text)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showBatteryHelp = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "منع وقوف الرد في الخلفية (MIUI)",
+                            fontSize = 15.sp, color = palette.text
+                        )
                     }
                     Row(
                         modifier = Modifier
@@ -1178,48 +1134,6 @@ private fun ChatRoot(
                 }
             },
             confirmButton = { TextButton(onClick = { showBackup = false }) { Text("إغلاق") } }
-        )
-    }
-
-    if (showServers) {
-        AlertDialog(
-            onDismissRequest = { showServers = false },
-            containerColor = palette.drawerBg,
-            title = { Text("اختيار السيرفر", color = palette.text) },
-            text = {
-                Column {
-                    (listOf(currentHost) + servers).filter { it.isNotBlank() }.distinct()
-                        .forEach { host ->
-                            val selected = host == currentHost
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) palette.selectedRow else Color.Transparent)
-                                    .clickable {
-                                        ServerBus.current.value = host
-                                        context.getSharedPreferences(
-                                            "qwenchat", android.content.Context.MODE_PRIVATE
-                                        ).edit().putString("server_host", host).apply()
-                                        showServers = false
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                            ) {
-                                Text(
-                                    if (selected) "✓ $host" else host,
-                                    color = palette.text, fontSize = 13.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    Text(
-                        "استخدم «ابحث عن سيرفر تاني» عشان يجيب سيرفرات شغالة تانية.",
-                        color = palette.muted, fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 10.dp)
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { showServers = false }) { Text("إغلاق") } }
         )
     }
 

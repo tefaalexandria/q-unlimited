@@ -99,6 +99,9 @@ object ModelBus {
 /** Remembers the chosen model and the models picked for a comparison. */
 object ModelPrefs {
 
+    /** Two different models, so the first comparison is not the same answer twice. */
+    private val DEFAULT_COMPARE = listOf("qwen4-35b", "gemma4-e4b")
+
     private fun prefs(c: Context) =
         c.getSharedPreferences("qwenchat", Context.MODE_PRIVATE)
 
@@ -119,7 +122,7 @@ object ModelPrefs {
             ?.map { ModelCatalog.byId(it).id }
             ?.distinct()
             .orEmpty()
-        return if (saved.size >= 2) saved.take(3) else ModelCatalog.all.take(3).map { it.id }
+        return if (saved.size >= 2) saved.take(3) else DEFAULT_COMPARE
     }
 
     fun setCompareIds(c: Context, ids: List<String>) {

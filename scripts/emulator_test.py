@@ -113,14 +113,20 @@ def edit_field(root):
     return None
 
 
-def open_drawer():
+def open_drawer(tries=4):
+    """Open the navigation drawer, whatever the icon is exposed as."""
     node = find(dump(), desc="المحادثات")
     if node and tap(node):
         time.sleep(2)
-        return True
+        if find(dump(), text="محادثة جديدة"):
+            return True
     w, h = screen_size()
-    adb("shell", "input", "tap", "40", str(int(h * 0.06)))
-    time.sleep(2)
+    for i in range(tries):
+        adb("shell", "input", "tap", str(int(w * 0.08)),
+            str(int(h * (0.09 + 0.02 * i))))
+        time.sleep(2)
+        if find(dump(), text="محادثة جديدة"):
+            return True
     return False
 
 
@@ -177,23 +183,23 @@ def chat_step():
     time.sleep(2)
     shot("03_sent.png")
 
+    # The reply is finished when the regenerate action appears under the last
+    # message and the waiting line is gone.
     started = time.time()
-    seen = []
+    last = []
     while time.time() - started < WAIT_SECONDS:
-        rows = messages()
-        seen = rows
-        assistant = [r for r in rows if r[0] == "assistant" and r[1].strip()]
-        errors = [r for r in rows if r[0] == "error"]
-        if assistant:
-            print("PASS chat: reply stored:", assistant[-1][1][:160], flush=True)
+        found = texts(dump())
+        last = found
+        if "إعادة توليد" in found and not any(t and t.startswith("بيفكر") for t in found):
+            print("PASS chat: reply on screen", flush=True)
             shot("05_reply.png")
             return 0
-        if errors:
-            print("FAIL chat: app reported an error:", errors[-1][1][:300], flush=True)
+        if any("حصل خطأ" in (t or "") or "مش قادر" in (t or "") for t in found):
+            print("FAIL chat: the app showed an error", flush=True)
             shot("05_error.png")
             return 1
         time.sleep(5)
-    print("TIMEOUT chat after %ss; rows=%r" % (WAIT_SECONDS, seen[-3:]), flush=True)
+    print("TIMEOUT chat after %ss; last screen=%r" % (WAIT_SECONDS, last[-8:]), flush=True)
     shot("05_timeout.png")
     return 1
 
