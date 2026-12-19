@@ -419,11 +419,12 @@ fun ModelPickerDialog(
     }
 
     fun toggle(id: String) {
+        // Every model can be picked: the comparison asks them all at once and
+        // each answer appears as soon as that model starts replying.
         picks = when {
             !multi -> listOf(id)
             picks.contains(id) -> picks - id
-            picks.size < 3 -> picks + id
-            else -> picks
+            else -> picks + id
         }
     }
 
@@ -444,8 +445,9 @@ fun ModelPickerDialog(
             ) {
                 if (multi) {
                     Text(
-                        "اختار من ٢ لـ٣ نماذج.",
+                        "اختار النماذج اللي عايز تقارنها — أي عدد. كلهم بيتبعتلهم السؤال في نفس الوقت، ورد كل واحد بيظهر أول ما يوصل.",
                         fontSize = 12.sp,
+                        lineHeight = 18.sp,
                         color = palette.muted
                     )
                     Spacer(Modifier.height(8.dp))
@@ -505,7 +507,7 @@ fun ModelPickerDialog(
             }
         },
         confirmButton = {
-            val ready = if (multi) picks.size in 2..3 else picks.size == 1
+            val ready = if (multi) picks.size >= 2 else picks.size == 1
             TextButton(
                 enabled = ready,
                 onClick = { onConfirm(picks) }

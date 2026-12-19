@@ -122,10 +122,10 @@ object ModelPrefs {
             ?.map { ModelCatalog.byId(it).id }
             ?.distinct()
             .orEmpty()
-        return if (saved.size >= 2) saved.take(3) else DEFAULT_COMPARE
+        return if (saved.size >= 2) saved else DEFAULT_COMPARE
     }
 
     fun setCompareIds(c: Context, ids: List<String>) {
-        prefs(c).edit().putString("compare_ids", ids.take(3).joinToString(",")).apply()
+        prefs(c).edit().putString("compare_ids", ids.joinToString(",")).apply()
     }
 }
