@@ -15,7 +15,7 @@ import java.net.URL
  */
 object Updater {
 
-    data class Release(val tag: String, val apkUrl: String?)
+    data class Release(val tag: String, val apkUrl: String?, val sha256: String)
 
     private fun getText(url: String): String? = try {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -27,14 +27,38 @@ object Updater {
         null
     }
 
-    /** Newest published release, with the APK asset when it has one. */
+    /** Newest published release, with the APK asset and its sha256 when the release has them. */
     fun latest(): Release? {
         val body = getText(RELEASES_API) ?: return null
         val tag = Regex("\"tag_name\"\\s*:\\s*\"v?([^\"]+)\"").find(body)
             ?.groupValues?.get(1) ?: return null
         val apk = Regex("\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"")
             .find(body)?.groupValues?.get(1)
-        return Release(tag, apk)
+        return Release(tag, apk, shaFor(body, apk))
+    }
+
+    /** The digest that belongs to the APK asset: GitHub prints it just before that asset's download URL. */
+    fun shaFor(body: String, apkUrl: String?): String {
+        if (apkUrl == null) return ""
+        val at = body.indexOf(apkUrl)
+        if (at <= 0) return ""
+        return Regex("\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"")
+            .findAll(body.substring(0, at)).lastOrNull()?.groupValues?.get(1)?.lowercase() ?: ""
+    }
+
+    fun sha256(f: File): String = try {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { String.format("%02x", it) }
+    } catch (e: Exception) {
+        ""
     }
 
     fun isNewer(latest: String, current: String): Boolean {
@@ -57,6 +81,7 @@ object Updater {
     fun downloadAndInstall(
         context: Context,
         url: String,
+        expectedSha256: String,
         onProgress: (Int) -> Unit,
         onDone: (String?) -> Unit
     ) {
@@ -82,7 +107,13 @@ object Updater {
                 }
             }
             if (target.length() < 1_000_000) {
+                target.delete()
                 onDone("الملف اللي نزل مش APK سليم.")
+                return
+            }
+            if (expectedSha256.isNotBlank() && !expectedSha256.equals(sha256(target), ignoreCase = true)) {
+                target.delete()
+                onDone("الملف اللي نزل مش مطابق للبصمة المنشورة، فاتمسح.")
                 return
             }
             val uri: Uri = FileProvider.getUriForFile(

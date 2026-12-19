@@ -417,6 +417,7 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var updateTag by remember { mutableStateOf<String?>(null) }
     var apkUrl by remember { mutableStateOf<String?>(null) }
+    var apkSha by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -459,7 +460,7 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
                             status = "بيبدأ التنزيل…"
                             Thread {
                                 Updater.downloadAndInstall(
-                                    context, url,
+                                    context, url, apkSha,
                                     onProgress = { pct -> status = "نزّل $pct%" },
                                     onDone = { error ->
                                         busy = false
@@ -487,6 +488,7 @@ private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
                     if (release != null && Updater.isNewer(release.tag, version)) {
                         updateTag = release.tag
                         apkUrl = release.apkUrl
+                        apkSha = release.sha256
                     }
                 }
             }) { Text("تحقق من التحديث") }
