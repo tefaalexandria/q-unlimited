@@ -94,7 +94,9 @@ object Md {
                 rest >= 2 && src.startsWith("__", i) -> { push(); bold = !bold; i += 2 }
                 src[i] == '`' -> { push(); code = !code; i += 1 }
                 src[i] == '*' && !code -> { push(); italic = !italic; i += 1 }
-                src[i] == '_' && !code && (i == 0 || !src[i - 1].isLetterOrDigit()) -> {
+                // An underscore opens italics only at a word boundary, so snake_case stays
+                // as typed; once italics are open, any underscore closes them again.
+                src[i] == '_' && !code && (italic || i == 0 || !src[i - 1].isLetterOrDigit()) -> {
                     push(); italic = !italic; i += 1
                 }
                 else -> { sb.append(src[i]); i += 1 }
