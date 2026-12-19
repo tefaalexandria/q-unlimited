@@ -231,6 +231,19 @@ def compare_step():
     time.sleep(2)
     shot("11_compare_empty.png")
 
+    # Pick the two models that failed for him: DeepSeek V4.1 Flash and the GGUF build.
+    if tap_text("تعديل", tries=6):
+        time.sleep(2)
+        shot("11b_picker.png")
+        for label in ("Gemma 4 E4B", "Qwen4 35B A3B", "DeepSeek V4.1 Flash", "Qwen4 35B A3B — نسخة GGUF"):
+            if tap_text(label, tries=4):
+                print("picker toggled: " + label, flush=True)
+        shot("11c_picked.png")
+        if not tap_text("تم", tries=6):
+            print("FAIL compare: could not confirm the model picker", flush=True)
+        time.sleep(2)
+        shot("11d_chips.png")
+
     if not tap_text("اكتب جملة قصيرة عن البحر", tries=8):
         print("FAIL compare: no suggestion chip", flush=True)
         shot("12_no_chip.png")
