@@ -17,7 +17,38 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object ChatClient {
 
-    fun ask(model: AiModel, prompt: String, onPartial: (String) -> Unit = {}): String =
+    /** How many times one model is asked before the app gives up on it. */
+    private const val ATTEMPTS = 3
+
+    /**
+     * Asks a model, and does not take a bad answer lying down: an empty body, a
+     * dropped connection or a hung request is retried a couple of times with a
+     * short backoff before the failure reaches the screen. A reply that is only
+     * whitespace counts as a failure, which is what the servers behind these
+     * Spaces send when their queue drops a request.
+     */
+    fun ask(model: AiModel, prompt: String, onPartial: (String) -> Unit = {}): String {
+        var last: Exception? = null
+        for (attempt in 1..ATTEMPTS) {
+            try {
+                val text = askOnce(model, prompt, onPartial)
+                if (text.isNotBlank()) return text
+                last = EmptyReplyException("الرد وصل فاضي. جرّب تاني.")
+            } catch (e: StoppedException) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+            }
+            // Clear whatever half-answer the failed attempt left on screen.
+            onPartial("")
+            if (attempt < ATTEMPTS) Thread.sleep(700L * attempt)
+        }
+        throw last ?: EmptyReplyException("الرد وصل فاضي. جرّب تاني.")
+    }
+
+    private fun askOnce(model: AiModel, prompt: String, onPartial: (String) -> Unit): String =
         when (model.kind) {
             ModelKind.OPENAI -> askOpenAi(model, prompt, onPartial)
             ModelKind.GRADIO -> GradioChat.ask(model, prompt, onPartial)
@@ -59,7 +90,7 @@ object ChatClient {
             .put("temperature", 0.7)
             .put("stream", true)
 
-        val conn = open("https://${model.host}/v1/chat/completions", 20_000, 5 * 60_000)
+        val conn = open("https://${model.host}/v1/chat/completions", 15_000, 90_000)
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
@@ -209,7 +240,7 @@ object GradioChat {
     private fun submit(host: String, api: String, payload: JSONObject): String {
         val conn = URL("https://$host/gradio_api/call$api").openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
-        conn.readTimeout = 60_000
+        conn.readTimeout = 30_000
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
@@ -239,7 +270,7 @@ object GradioChat {
         val conn = URL("https://$host/gradio_api/call$api/$eventId")
             .openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
-        conn.readTimeout = 5 * 60_000
+        conn.readTimeout = 120_000
         conn.setRequestProperty("Accept", "text/event-stream")
         conn.setRequestProperty("User-Agent", "Q-unlimited/1.10")
         if (conn.responseCode !in 200..299) {

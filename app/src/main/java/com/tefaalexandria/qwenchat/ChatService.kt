@@ -165,6 +165,12 @@ class ChatService : Service() {
             } catch (e: QwenException) {
                 db.addMessage(targetConversation(convId), "error", e.message ?: "حصل خطأ غير معروف.")
                 finish(success = false, convId = convId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // The work was cancelled on purpose (the service went away, the
+                // user stopped it, the scope was torn down). That is not an error
+                // and must never be shown as one.
+                finish(success = true, convId = convId)
+                throw e
             } catch (e: Exception) {
                 db.addMessage(targetConversation(convId), "error", "حصل خطأ غير متوقع: ${e.message ?: ""}")
                 finish(success = false, convId = convId)

@@ -80,6 +80,33 @@ object CompareBus {
     val answers = MutableStateFlow<List<CompareAnswer>>(emptyList())
     val running = MutableStateFlow(false)
 
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
+
+    /** Models whose card was cancelled by hand; their late answers are dropped. */
+    private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Asks one model again, leaving the other cards exactly as they are. */
+    fun retry(modelId: String) {
+        val index = answers.value.indexOfFirst { it.modelId == modelId }
+        if (index < 0) return
+        val questionText = question.value
+        if (questionText.isBlank()) return
+        cancelled.remove(modelId)
+        patch(index) { CompareAnswer(modelId, status = "بيفكر…") }
+        val model = ModelCatalog.byId(modelId)
+        scope.launch { askOne(index, model, questionText) }
+    }
+
+    /** Stops waiting on one model; its late answer is ignored when it arrives. */
+    fun cancel(modelId: String) {
+        val index = answers.value.indexOfFirst { it.modelId == modelId }
+        if (index < 0) return
+        cancelled.add(modelId)
+        patch(index) { it.copy(status = "اتلغى", text = "", error = null, done = true) }
+    }
+
     /** Clears the last comparison, so the screen starts on its prompt. */
     fun prepare(models: List<AiModel>) {
         question.value = ""
@@ -108,13 +135,33 @@ object CompareBus {
         }
     }
 
-    private fun askOne(index: Int, model: AiModel, questionText: String) {
+    private suspend fun askOne(index: Int, model: AiModel, questionText: String) {
         try {
-            val text = ChatClient.ask(model, questionText) { partial ->
-                patch(index) { it.copy(text = partial) }
+            val text = try {
+                ChatClient.ask(model, questionText) { partial ->
+                    patch(index) { it.copy(text = partial) }
+                }
+            } catch (e: StoppedException) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Leaving the screen or cancelling the card is a cancel, not a failure.
+                cancelled.add(model.id)
+                patch(index) { it.copy(status = "اتلغى", text = "", error = null, done = true) }
+                throw e
+            } catch (e: Exception) {
+                // Still nothing after the retries: move to a server that answers,
+                // exactly like the drawer's "ابحث عن سيرفر تاني" button, and ask once more.
+                val moved = if (model.kind == ModelKind.GRADIO) findWorkingServer() else null
+                if (moved == null) throw e
+                patch(index) { it.copy(text = "", status = "بيجرّب سيرفر تاني…") }
+                ChatClient.ask(model.copy(host = moved, api = null), questionText) { partial ->
+                    patch(index) { it.copy(text = partial) }
+                }
             }
+            if (cancelled.contains(model.id)) return
             patch(index) { it.copy(text = text, status = "خلص", done = true) }
         } catch (e: Exception) {
+            if (cancelled.contains(model.id)) return
             patch(index) {
                 it.copy(
                     status = "مش رد",
@@ -239,7 +286,9 @@ fun CompareScreen(
                                 palette = palette,
                                 answer = answer,
                                 width = cardWidth,
-                                onToggle = { CompareBus.toggle(answer.modelId) }
+                                onToggle = { CompareBus.toggle(answer.modelId) },
+                                onRetry = { CompareBus.retry(answer.modelId) },
+                                onCancel = { CompareBus.cancel(answer.modelId) }
                             )
                         }
                     }
@@ -308,7 +357,9 @@ private fun AnswerCard(
     palette: Palette,
     answer: CompareAnswer,
     width: androidx.compose.ui.unit.Dp,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit
 ) {
     val model = ModelCatalog.byId(answer.modelId)
     val clipboard = LocalClipboardManager.current
@@ -371,20 +422,48 @@ private fun AnswerCard(
                     )
                 }
             }
-            if (answer.text.isNotBlank() || answer.error != null) {
+            val failed = answer.error != null || (answer.done && answer.text.isBlank())
+            val running = !answer.done && answer.error == null
+            if (answer.text.isNotBlank() || answer.error != null || failed || running) {
                 HorizontalDivider(color = palette.inputBorder)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            clipboard.setText(
-                                AnnotatedString(answer.error ?: answer.text)
-                            )
-                        }
-                        .padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.Center
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("نسخ", fontSize = 12.sp, color = palette.muted)
+                    if (failed) {
+                        Text(
+                            "إعادة الطلب",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accent,
+                            modifier = Modifier
+                                .clickable { onRetry() }
+                                .padding(vertical = 6.dp, horizontal = 8.dp)
+                        )
+                    }
+                    if (running) {
+                        Text(
+                            "إلغاء",
+                            fontSize = 12.sp,
+                            color = palette.muted,
+                            modifier = Modifier
+                                .clickable { onCancel() }
+                                .padding(vertical = 6.dp, horizontal = 8.dp)
+                        )
+                    }
+                    if (answer.text.isNotBlank() || answer.error != null) {
+                        Text(
+                            "نسخ",
+                            fontSize = 12.sp,
+                            color = palette.muted,
+                            modifier = Modifier
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(answer.error ?: answer.text))
+                                }
+                                .padding(vertical = 6.dp, horizontal = 8.dp)
+                        )
+                    }
                 }
             }
         }
