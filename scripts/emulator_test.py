@@ -279,6 +279,8 @@ def compare_step():
 
 
 def about_step():
+    tap_text("رجوع", tries=3)
+    time.sleep(1)
     if not open_drawer():
         print("WARN about: drawer did not open", flush=True)
         return 1

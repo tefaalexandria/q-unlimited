@@ -75,13 +75,17 @@ data class CompareAnswer(
 object CompareBus {
 
     val question = MutableStateFlow("")
+    /** Models the next comparison will ask. */
+    val lastModels = MutableStateFlow<List<String>>(emptyList())
     val answers = MutableStateFlow<List<CompareAnswer>>(emptyList())
     val running = MutableStateFlow(false)
 
+    /** Clears the last comparison, so the screen starts on its prompt. */
     fun prepare(models: List<AiModel>) {
         question.value = ""
         running.value = false
-        answers.value = models.map { CompareAnswer(it.id) }
+        answers.value = emptyList()
+        lastModels.value = models.map { it.id }
     }
 
     fun toggle(modelId: String) {
