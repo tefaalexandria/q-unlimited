@@ -211,6 +211,8 @@ fun CompareScreen(
                         lineHeight = 21.sp,
                         color = palette.muted
                     )
+                    Spacer(Modifier.height(16.dp))
+                    CompareSuggestions(palette) { picked -> input = picked }
                 }
             } else {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -509,4 +511,28 @@ fun ModelPickerDialog(
             TextButton(onClick = onClose) { Text("إلغاء", color = palette.muted) }
         }
     )
+}
+
+/** Three ready-made questions, so a comparison starts with one tap. */
+@Composable
+private fun CompareSuggestions(palette: Palette, onPick: (String) -> Unit) {
+    val ideas = listOf(
+        "اكتب جملة قصيرة عن البحر",
+        "إيه الفرق بين الاسم والفعل؟",
+        "قول نكتة قصيرة"
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ideas.forEach { idea ->
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.userBubble)
+                    .border(1.dp, palette.inputBorder, RoundedCornerShape(16.dp))
+                    .clickable { onPick(idea) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(idea, fontSize = 13.sp, color = palette.text)
+            }
+        }
+    }
 }

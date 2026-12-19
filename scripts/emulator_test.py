@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Drive Qwen4Chat on an emulator and check that a reply is really stored.
+"""Drive Q unlimited on an emulator: chat, model comparison, and About.
 
-Steps: accept the privacy notice, type a short message, press send, then poll
-the app's SQLite database until an assistant message appears (or time out).
-Every step leaves a screenshot behind for the run artifacts.
+Steps: accept the privacy notice, send one message and wait for the reply,
+then open the comparison screen, ask one question of every chosen model at
+once, collapse one card, and finally open About. Every step leaves a
+screenshot behind for the run artifacts.
 """
 import os
 import re
@@ -16,6 +17,7 @@ PKG = "com.tefaalexandria.qunlimited"
 ACT = "com.tefaalexandria.qwenchat.MainActivity"
 OUT = os.environ.get("OUT_DIR", "artifacts")
 WAIT_SECONDS = int(os.environ.get("WAIT_SECONDS", "240"))
+COMPARE_WAIT = int(os.environ.get("COMPARE_WAIT", "240"))
 
 os.makedirs(OUT, exist_ok=True)
 
@@ -59,6 +61,12 @@ def find(root, text=None, desc=None):
         if desc is not None and node.get("content-desc") == desc:
             return node
     return None
+
+
+def texts(root):
+    if root is None:
+        return []
+    return [n.get("text") for n in root.iter("node") if n.get("text")]
 
 
 def center(node):
@@ -105,6 +113,17 @@ def edit_field(root):
     return None
 
 
+def open_drawer():
+    node = find(dump(), desc="المحادثات")
+    if node and tap(node):
+        time.sleep(2)
+        return True
+    w, h = screen_size()
+    adb("shell", "input", "tap", "40", str(int(h * 0.06)))
+    time.sleep(2)
+    return False
+
+
 def messages():
     """Rows of (role, text) from the app database, newest last."""
     adb("shell", "run-as", PKG, "cp", "databases/qwenchat.db", "/sdcard/q.db")
@@ -134,43 +153,11 @@ def messages():
             return []
 
 
-def main():
-    adb("install", "-r", os.environ["APK"])
-    adb("shell", "pm", "clear", PKG)
-    # Skip the system notification prompt so it cannot cover our own screen.
-    adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
-    adb("shell", "am", "start", "-n", f"{PKG}/{ACT}")
-    time.sleep(6)
-    shot("01_privacy.png")
-    # If any system dialog slipped through, dismiss it.
-    for label in ("Allow", "While using the app", "OK"):
-        node = find(dump(), text=label)
-        if node:
-            tap(node)
-            time.sleep(2)
-            break
-
-    if not tap_text("موافق", fallback_y=0.84):
-        print("FAIL: could not find the privacy accept button", flush=True)
-        shot("02_no_accept.png")
-        root = dump()
-        if root is not None:
-            with open(os.path.join(OUT, "02_dump.xml"), "w", encoding="utf-8") as fh:
-                fh.write(ET.tostring(root, encoding="unicode"))
-        return 1
-    time.sleep(3)
-    shot("02_chat.png")
-    if find(dump(), text="سياسة الخصوصية"):
-        w, h = screen_size()
-        adb("shell", "input", "tap", str(w // 2), str(int(h * 0.84)))
-        time.sleep(3)
-        shot("02b_chat_retry.png")
-
+def chat_step():
+    """One ordinary message, to prove the chosen model still answers."""
     root = dump()
     field = edit_field(root)
     if not field:
-        # Compose does not always expose the text field as an EditText; tap
-        # the input pill by position instead (it sits just above the nav bar).
         w, h = screen_size()
         adb("shell", "input", "tap", str(w // 2), str(int(h * 0.93)))
     else:
@@ -178,11 +165,9 @@ def main():
     time.sleep(1)
     adb("shell", "input", "text", "hello")
     time.sleep(1)
-    # Hide the keyboard first so the input row drops back to the bottom.
     adb("shell", "input", "keyevent", "4")
     time.sleep(1)
-    root = dump()
-    send = find(root, desc="إرسال")
+    send = find(dump(), desc="إرسال")
     if send and tap(send):
         print("send tapped by description", flush=True)
     else:
@@ -200,20 +185,116 @@ def main():
         assistant = [r for r in rows if r[0] == "assistant" and r[1].strip()]
         errors = [r for r in rows if r[0] == "error"]
         if assistant:
-            print("PASS: reply stored:", assistant[-1][1][:200], flush=True)
+            print("PASS chat: reply stored:", assistant[-1][1][:160], flush=True)
             shot("05_reply.png")
-            adb("logcat", "-d", "-s", "AndroidRuntime:E")
             return 0
         if errors:
-            print("FAIL: app reported an error:", errors[-1][1][:300], flush=True)
+            print("FAIL chat: app reported an error:", errors[-1][1][:300], flush=True)
             shot("05_error.png")
-            adb("logcat", "-d", "-s", "AndroidRuntime:E")
             return 1
         time.sleep(5)
-    print("TIMEOUT after %ss; rows=%r" % (WAIT_SECONDS, seen[-3:]), flush=True)
+    print("TIMEOUT chat after %ss; rows=%r" % (WAIT_SECONDS, seen[-3:]), flush=True)
     shot("05_timeout.png")
-    adb("logcat", "-d", "-s", "AndroidRuntime:E")
     return 1
+
+
+def compare_step():
+    """Ask one question of every chosen model and keep the screenshots."""
+    open_drawer()
+    shot("10_drawer.png")
+    if not tap_text("مقارنة النماذج", tries=10):
+        print("FAIL compare: no comparison row in the drawer", flush=True)
+        shot("11_no_compare_row.png")
+        return 1
+    time.sleep(2)
+    shot("11_compare_empty.png")
+
+    if not tap_text("اكتب جملة قصيرة عن البحر", tries=10):
+        print("FAIL compare: no suggestion chip", flush=True)
+        shot("12_no_chip.png")
+        return 1
+    time.sleep(1)
+    if not tap_text("قارن", tries=10):
+        print("FAIL compare: no compare button", flush=True)
+        shot("12_no_button.png")
+        return 1
+    print("compare started", flush=True)
+    time.sleep(4)
+    shot("13_compare_running.png")
+
+    started = time.time()
+    done = 0
+    while time.time() - started < COMPARE_WAIT:
+        found = texts(dump())
+        done = sum(1 for t in found if t == "خلص")
+        failed = sum(1 for t in found if t == "مش رد")
+        if done + failed >= 2:
+            print("compare: %d finished, %d failed" % (done, failed), flush=True)
+            break
+        time.sleep(5)
+    time.sleep(3)
+    shot("14_compare_answers.png")
+    if done == 0:
+        print("FAIL compare: no model answered", flush=True)
+        return 1
+
+    # Collapse the first card, then open it again.
+    header = None
+    for name in ("Qwen4 35B A3B", "Qwen4 35B A3B — نسخة GGUF", "Gemma 4 E4B"):
+        header = find(dump(), text=name)
+        if header:
+            break
+    if header:
+        tap(header)
+        time.sleep(2)
+        shot("15_compare_collapsed.png")
+        tap(find(dump(), text=name) or header)
+        time.sleep(2)
+        shot("16_compare_reopened.png")
+    else:
+        print("WARN compare: no card header found to collapse", flush=True)
+    return 0
+
+
+def about_step():
+    open_drawer()
+    if not tap_text("عن التطبيق", tries=10):
+        print("WARN about: row not found", flush=True)
+        return 1
+    time.sleep(2)
+    shot("20_about.png")
+    if tap_text("ابحث عن تحديث", tries=8):
+        time.sleep(6)
+        shot("21_about_check.png")
+    return 0
+
+
+def main():
+    adb("install", "-r", os.environ["APK"])
+    adb("shell", "pm", "clear", PKG)
+    adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
+    adb("shell", "am", "start", "-n", f"{PKG}/{ACT}")
+    time.sleep(6)
+    shot("01_privacy.png")
+    for label in ("Allow", "While using the app", "OK"):
+        node = find(dump(), text=label)
+        if node:
+            tap(node)
+            time.sleep(2)
+            break
+
+    if not tap_text("موافق", fallback_y=0.84):
+        print("FAIL: could not find the privacy accept button", flush=True)
+        shot("02_no_accept.png")
+        return 1
+    time.sleep(3)
+    shot("02_chat.png")
+
+    chat_result = chat_step()
+    compare_result = compare_step()
+    about_step()
+    adb("logcat", "-d", "-s", "AndroidRuntime:E")
+    return 0 if chat_result == 0 and compare_result == 0 else 1
 
 
 if __name__ == "__main__":
