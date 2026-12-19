@@ -259,22 +259,25 @@ def compare_step():
         print("FAIL compare: no model answered", flush=True)
         return 1
 
-    header = None
-    for name in ("Qwen4 35B A3B", "Gemma 4 E4B", "Qwen4 35B A3B — نسخة GGUF"):
-        root, parents = dump()
-        header = find(root, text=name)
-        if header is not None:
-            pt = center(header, parents)
-            if pt:
-                adb("shell", "input", "tap", str(pt[0]), str(pt[1]))
-                time.sleep(2)
-                shot("15_compare_collapsed.png")
-                tap_text(name, tries=4)
-                time.sleep(2)
-                shot("16_compare_reopened.png")
-                break
+    # The status line sits in the card header, so tapping it collapses the card.
+    root, parents = dump()
+    status = find(root, text="خلص")
+    if status is not None:
+        pt = center(status, parents)
+        if pt:
+            adb("shell", "input", "tap", str(pt[0]), str(pt[1]))
+            time.sleep(2)
+            shot("15_compare_collapsed.png")
+            root, parents = dump()
+            status = find(root, text="خلص")
+            if status is not None:
+                pt = center(status, parents)
+                if pt:
+                    adb("shell", "input", "tap", str(pt[0]), str(pt[1]))
+                    time.sleep(2)
+                    shot("16_compare_reopened.png")
     else:
-        print("WARN compare: no card header found to collapse", flush=True)
+        print("WARN compare: no finished card to collapse", flush=True)
     return 0
 
 

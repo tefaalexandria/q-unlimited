@@ -93,7 +93,9 @@ object ChatClient {
                         null
                     } ?: continue
                     val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message")
-                    val piece = delta?.optString("content").orEmpty()
+                    var piece = delta?.optString("content").orEmpty()
+                    // Some llama.cpp servers open the stream with a "null" token.
+                    if (piece == "null" && text.isEmpty()) piece = ""
                     val think = delta?.optString("reasoning_content").orEmpty()
                     if (think.isNotEmpty()) reasoning.append(think)
                     if (piece.isNotEmpty()) {
@@ -261,11 +263,19 @@ object GradioChat {
                 }
             }
         }
-        val answer = last.trim()
+        val answer = stripStats(last).trim()
         if (answer.isEmpty()) {
             throw QwenException(failure ?: "الرد وصل فاضي. جرّب تاني.")
         }
         return answer
+    }
+
+    /** Drop the Space's trailing "*⚡ 232 tokens · 16.6 s · 14 tok/s*" block. */
+    private fun stripStats(text: String): String {
+        var t = text
+        t = Regex("""(?s)\n*-{3,}\s*\n?\*[^*]*tokens[^*]*\*\s*$""").replace(t, "")
+        t = Regex("""(?s)\n?\*[^*]*tokens[^*]*tok/s[^*]*\*\s*$""").replace(t, "")
+        return t
     }
 
     private class Parsed(val text: String, val error: String?)
