@@ -1682,7 +1682,7 @@ private fun ChatScreen(
  * blocks are styled instead of showing their markers.
  */
 @Composable
-private fun MdBody(
+internal fun MdBody(
     text: String,
     palette: Palette,
     scale: Float,

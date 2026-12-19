@@ -361,10 +361,12 @@ private fun AnswerCard(
                         .verticalScroll(rememberScrollState())
                         .padding(10.dp)
                 ) {
-                    Text(
+                    // Same formatting as the chat bubbles: **bold**, *italic* and `code` are drawn,
+                    // not shown as markers. Scale 13/16 keeps the smaller card text size.
+                    MdBody(
                         answer.error ?: answer.text.ifBlank { "…" },
-                        fontSize = 13.sp,
-                        lineHeight = 20.sp,
+                        palette,
+                        13f / 16f,
                         color = if (answer.error != null) palette.error else palette.text
                     )
                 }
