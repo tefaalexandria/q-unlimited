@@ -51,8 +51,9 @@ jobs:
             # models that failed for him (DeepSeek and the GGUF build) before the run starts.
             adb install -r "$APK" || true
             printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"compare_ids\">deepseek-v41,qwen4-35b-gguf</string></map>" > /tmp/qwenchat.xml
-            adb push /tmp/qwenchat.xml /data/local/tmp/qwenchat.xml
-            adb shell run-as com.tefaalexandria.qunlimited sh -c 'mkdir -p shared_prefs; cp /data/local/tmp/qwenchat.xml shared_prefs/qwenchat.xml'
+            adb push /tmp/qwenchat.xml /data/local/tmp/qwenchat.xml || true
+            adb shell run-as com.tefaalexandria.qunlimited mkdir -p shared_prefs || true
+            adb shell run-as com.tefaalexandria.qunlimited cp /data/local/tmp/qwenchat.xml shared_prefs/qwenchat.xml || true
             adb shell run-as com.tefaalexandria.qunlimited cat shared_prefs/qwenchat.xml || true
             python3 scripts/emulator_test.py || true
             adb logcat -d > artifacts/logcat.txt
