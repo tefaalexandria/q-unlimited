@@ -821,6 +821,9 @@ private fun ChatRoot(
     val themeId by ThemeBus.selected.collectAsState()
     val darkMode by ThemeBus.darkMode.collectAsState()
     val fontScale by UiPrefs.fontScale.collectAsState()
+    val serverSearching by ServerBus.searching.collectAsState()
+    val serverStatus by ServerBus.status.collectAsState()
+    val serverHost by ServerBus.current.collectAsState()
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
 
@@ -894,6 +897,35 @@ private fun ChatRoot(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("مقارنة النماذج", fontSize = 15.sp, color = palette.text)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !serverSearching) {
+                                scope.launch {
+                                    val moved = findWorkingServer()
+                                    if (moved != null) {
+                                        ServerBus.current.value = moved
+                                        context.getSharedPreferences("qwenchat", android.content.Context.MODE_PRIVATE)
+                                            .edit().putString("server_host", moved).apply()
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                if (serverSearching) "بيدوّر على سيرفر…" else "ابحث عن سيرفر تاني",
+                                fontSize = 15.sp, color = palette.text
+                            )
+                            Text(
+                                serverStatus.ifBlank {
+                                    if (serverHost.isBlank()) "السيرفر الافتراضي" else serverHost
+                                },
+                                fontSize = 11.sp, color = palette.muted
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier
@@ -1645,6 +1677,51 @@ private fun ChatScreen(
     }
 }
 
+/**
+ * Draws a reply the way the model wrote it: bold, italic, inline code and code
+ * blocks are styled instead of showing their markers.
+ */
+@Composable
+private fun MdBody(
+    text: String,
+    palette: Palette,
+    scale: Float,
+    color: androidx.compose.ui.graphics.Color = palette.text,
+    modifier: Modifier = Modifier
+) {
+    val mono = androidx.compose.ui.text.font.FontFamily.Monospace
+    Column(modifier) {
+        Md.blocks(text).forEach { block ->
+            if (block.code) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.inputBg)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        block.text,
+                        fontFamily = mono,
+                        fontSize = (13 * scale).sp,
+                        lineHeight = (19 * scale).sp,
+                        color = color
+                    )
+                }
+            } else {
+                val body = block.text.split("\n").joinToString("\n") { Md.clean(it) }
+                Text(
+                    Md.inline(body, color, palette.inputBorder, mono),
+                    fontSize = (16 * scale).sp,
+                    lineHeight = (26 * scale).sp,
+                    color = color
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun MessageItem(
     palette: Palette,
@@ -1682,12 +1759,7 @@ private fun MessageItem(
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
                 SelectionContainer {
-                    Text(
-                        msg.text,
-                        fontSize = (16 * scale).sp,
-                        lineHeight = (24 * scale).sp,
-                        color = palette.text
-                    )
+                    MdBody(msg.text, palette, scale)
                 }
             }
             CopyAction(palette, copied, { copy() }) {
@@ -1704,10 +1776,8 @@ private fun MessageItem(
         // Assistant: plain full-width text, no bubble + copy action row
         Column(modifier = Modifier.fillMaxWidth()) {
             SelectionContainer {
-                Text(
-                    msg.text,
-                    fontSize = (16 * scale).sp,
-                    lineHeight = (26 * scale).sp,
+                MdBody(
+                    msg.text, palette, scale,
                     color = if (msg.role == "error") palette.error else palette.text,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )

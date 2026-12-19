@@ -174,7 +174,8 @@ def chat_step():
     else:
         tap_xy(0.5, 0.93)
     time.sleep(1)
-    adb("shell", "input", "text", "hello")
+    # Ask for formatting on purpose: the reply must show real bold/italic, not the ** markers.
+    adb("shell", "input", "text", "say%s**bold**%sand%s_italic_%splease")
     time.sleep(1)
     adb("shell", "input", "keyevent", "4")  # hide the keyboard
     time.sleep(2)

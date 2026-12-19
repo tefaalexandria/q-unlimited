@@ -103,38 +103,55 @@ class ChatService : Service() {
         val resumable = model.kind == ModelKind.GRADIO && model.id == DEFAULT_MODEL_ID
         val existingEvent = db.pendingEvent()
         scope.launch {
-            try {
-                val reply = if (!resumable) {
-                    ChatClient.ask(model, prompt) { db.setPendingPartial(it) }
-                } else if (!existingEvent.isNullOrBlank()) {
-                    // Resume the already-submitted request (reconnecting the
-                    // SSE stream as needed). Resubmit ONLY if the server
-                    // explicitly lost the request; never on a plain
-                    // connection drop, which used to duplicate the question.
-                    try {
-                        val r = QwenApi.awaitReply(existingEvent) { db.setPendingPartial(it) }
-                        if (r.tokens >= 4000) {
-                            // Hit the cap on a resumed reply: continue it.
-                            r.text + "\n" + QwenApi.askFull(
-                                "كمّل الرد ده من حيث وقف، من غير إعادة أي جزء:\n---\n" +
-                                    r.text.takeLast(2000) + "\n---",
-                                onEventId = { db.setPendingEvent(it) },
-                                onPartial = { db.setPendingPartial(it) }
-                            )
-                        } else r.text
-                    } catch (e: EventLostException) {
-                        QwenApi.askFull(
-                            prompt,
+            // One attempt at the reply, so a failure can be retried after the
+            // app has moved to a server that actually answers.
+            suspend fun askOnce(): String = if (!resumable) {
+                ChatClient.ask(model, prompt) { db.setPendingPartial(it) }
+            } else if (!existingEvent.isNullOrBlank()) {
+                // Resume the already-submitted request (reconnecting the SSE
+                // stream as needed). Resubmit ONLY if the server explicitly
+                // lost the request; never on a plain connection drop, which
+                // used to duplicate the question.
+                try {
+                    val r = QwenApi.awaitReply(existingEvent) { db.setPendingPartial(it) }
+                    if (r.tokens >= 4000) {
+                        // Hit the cap on a resumed reply: continue it.
+                        r.text + "\n" + QwenApi.askFull(
+                            "كمّل الرد ده من حيث وقف، من غير إعادة أي جزء:\n---\n" +
+                                r.text.takeLast(2000) + "\n---",
                             onEventId = { db.setPendingEvent(it) },
                             onPartial = { db.setPendingPartial(it) }
                         )
-                    }
-                } else {
+                    } else r.text
+                } catch (e: EventLostException) {
                     QwenApi.askFull(
                         prompt,
                         onEventId = { db.setPendingEvent(it) },
                         onPartial = { db.setPendingPartial(it) }
                     )
+                }
+            } else {
+                QwenApi.askFull(
+                    prompt,
+                    onEventId = { db.setPendingEvent(it) },
+                    onPartial = { db.setPendingPartial(it) }
+                )
+            }
+
+            try {
+                val reply = try {
+                    askOnce()
+                } catch (e: QwenException) {
+                    // The Space may have gone quiet or lost the request. Before
+                    // showing an error, find a server that answers, switch to it,
+                    // and ask once more; only then report the failure.
+                    val moved = if (model.kind == ModelKind.GRADIO) findWorkingServer() else null
+                    if (moved == null || moved == ServerBus.current.value) throw e
+                    ServerBus.current.value = moved
+                    getSharedPreferences("qwenchat", MODE_PRIVATE)
+                        .edit().putString("server_host", moved).apply()
+                    QwenApi.stopRequested = false
+                    askOnce()
                 }
                 db.addMessage(targetConversation(convId), "assistant", reply)
                 finish(success = true, convId = convId)
