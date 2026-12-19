@@ -1,0 +1,301 @@
+package com.tefaalexandria.qwenchat
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * One client for every model in the catalog, whatever wire format its Space
+ * speaks: the OpenAI chat-completions API for llama.cpp servers, and the
+ * Gradio queue API for the demos. Replies stream, so the UI can show text as
+ * it arrives.
+ */
+object ChatClient {
+
+    fun ask(model: AiModel, prompt: String, onPartial: (String) -> Unit = {}): String =
+        when (model.kind) {
+            ModelKind.OPENAI -> askOpenAi(model, prompt, onPartial)
+            ModelKind.GRADIO -> GradioChat.ask(model, prompt, onPartial)
+        }
+
+    /** Cheap reachability probe for the model list: does this server answer at all? */
+    fun ping(model: AiModel): Boolean = try {
+        when (model.kind) {
+            ModelKind.OPENAI -> {
+                val c = open("https://${model.host}/v1/models", 6_000, 8_000)
+                c.requestMethod = "GET"
+                c.responseCode in 200..299
+            }
+            ModelKind.GRADIO -> GradioChat.info(model.host) != null
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun open(url: String, connectMs: Int, readMs: Int): HttpURLConnection {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = connectMs
+        c.readTimeout = readMs
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "Q-unlimited/1.10")
+        return c
+    }
+
+    // ---------------------------------------------------------------- OpenAI
+
+    private fun askOpenAi(model: AiModel, prompt: String, onPartial: (String) -> Unit): String {
+        val body = JSONObject()
+            .put("model", "q-unlimited")
+            .put(
+                "messages",
+                JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
+            )
+            .put("max_tokens", 1024)
+            .put("temperature", 0.7)
+            .put("stream", true)
+
+        val conn = open("https://${model.host}/v1/chat/completions", 20_000, 5 * 60_000)
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("Accept", "text/event-stream")
+        val bytes = body.toString().toByteArray(Charsets.UTF_8)
+        conn.setFixedLengthStreamingMode(bytes.size)
+        conn.outputStream.use { it.write(bytes) }
+
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            val detail = (conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            throw QwenException(errorText(code, detail))
+        }
+
+        val text = StringBuilder()
+        val reasoning = StringBuilder()
+        BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+            var line: String?
+            var sawStream = false
+            while (reader.readLine().also { line = it } != null) {
+                if (QwenApi.stopRequested) throw StoppedException("اتوقف بناءً على طلبك.")
+                val l = line!!.trim()
+                if (l.startsWith("data:")) {
+                    sawStream = true
+                    val payload = l.removePrefix("data:").trim()
+                    if (payload == "[DONE]") break
+                    if (payload.isEmpty()) continue
+                    val choice = try {
+                        JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)
+                    } catch (e: Exception) {
+                        null
+                    } ?: continue
+                    val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message")
+                    val piece = delta?.optString("content").orEmpty()
+                    val think = delta?.optString("reasoning_content").orEmpty()
+                    if (think.isNotEmpty()) reasoning.append(think)
+                    if (piece.isNotEmpty()) {
+                        text.append(piece)
+                        onPartial(text.toString())
+                    }
+                } else if (!sawStream && l.startsWith("{")) {
+                    // A server that ignored stream=true answers with one JSON body.
+                    val choice = try {
+                        JSONObject(l).optJSONArray("choices")?.optJSONObject(0)
+                    } catch (e: Exception) {
+                        null
+                    } ?: continue
+                    val msg = choice.optJSONObject("message")
+                    text.append(msg?.optString("content").orEmpty())
+                    reasoning.append(msg?.optString("reasoning_content").orEmpty())
+                    onPartial(text.toString())
+                }
+            }
+        }
+
+        val answer = text.toString().trim()
+            .ifEmpty { reasoning.toString().trim() }
+        if (answer.isEmpty()) throw EmptyReplyException("الرد وصل فاضي. جرّب تاني.")
+        return answer
+    }
+
+    private fun errorText(code: Int, detail: String): String {
+        val message = try {
+            JSONObject(detail).optString("error").ifBlank {
+                JSONObject(detail).optJSONObject("error")?.optString("message").orEmpty()
+            }
+        } catch (e: Exception) {
+            ""
+        }
+        val short = message.ifBlank { detail.take(160) }
+        return "السيرفر رد بخطأ ($code)." + if (short.isBlank()) " جرّب تاني بعد شوية." else " $short"
+    }
+}
+
+/**
+ * The Gradio queue API: submit the message, then read the event stream until
+ * the server sends the last chunk. Works with the newer named-parameter chat
+ * endpoints and with the older positional `data` ones.
+ */
+object GradioChat {
+
+    private val infoCache = ConcurrentHashMap<String, JSONObject>()
+
+    fun info(host: String): JSONObject? {
+        infoCache[host]?.let { return it }
+        return try {
+            val conn = URL("https://$host/gradio_api/info").openConnection() as HttpURLConnection
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 10_000
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "Q-unlimited/1.10")
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            JSONObject(body).also { infoCache[host] = it }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun ask(model: AiModel, prompt: String, onPartial: (String) -> Unit): String {
+        val info = info(model.host) ?: throw QwenException("مش قادر أوصل للسيرفر ده. جرّب تاني.")
+        val endpoints = info.optJSONObject("named_endpoints") ?: JSONObject()
+        val api = pick(endpoints, model.api)
+            ?: throw QwenException("السيرفر ده مش بيدعم الشات.")
+        val eventId = submit(model.host, api, payload(api, endpoints.optJSONObject(api), prompt))
+        return stream(model.host, api, eventId, onPartial)
+    }
+
+    /** Named endpoints of a Space, in the order they should be tried. */
+    private fun pick(endpoints: JSONObject, hint: String?): String? {
+        val names = endpoints.keys().asSequence().toList()
+        if (names.isEmpty()) return null
+        hint?.let { h -> if (names.contains(h)) return h }
+        if (names.contains("/v2/chat")) return "/v2/chat"
+        val chatty = names.filter { name ->
+            val params = endpoints.optJSONObject(name)?.optJSONArray("parameters")
+            params != null && (0 until params.length()).any { i ->
+                params.optJSONObject(i)?.optString("parameter_name") in CHAT_PARAMS
+            }
+        }
+        return chatty.firstOrNull { it.contains("chat") } ?: chatty.firstOrNull()
+    }
+
+    private fun payload(api: String, endpoint: JSONObject?, prompt: String): JSONObject {
+        if (api == "/v2/chat") return JSONObject().put("message", prompt)
+        val data = JSONArray()
+        val params = endpoint?.optJSONArray("parameters")
+        if (params != null) {
+            for (i in 0 until params.length()) {
+                val p = params.optJSONObject(i) ?: continue
+                val name = p.optString("parameter_name")
+                val type = p.optJSONObject("type")?.optString("type").orEmpty()
+                if (name in CHAT_PARAMS) {
+                    data.put(prompt)
+                    continue
+                }
+                // gr.State inputs are not part of the request payload.
+                if (type.isEmpty()) continue
+                val default = p.opt("parameter_default")
+                data.put(if (default == null) JSONObject.NULL else default)
+            }
+        }
+        return JSONObject().put("data", data)
+    }
+
+    private fun submit(host: String, api: String, payload: JSONObject): String {
+        val conn = URL("https://$host/gradio_api/call$api").openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 60_000
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("User-Agent", "Q-unlimited/1.10")
+        val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+        conn.setFixedLengthStreamingMode(bytes.size)
+        conn.outputStream.use { it.write(bytes) }
+        val code = conn.responseCode
+        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw QwenException("السيرفر رد بخطأ ($code). جرّب تاني بعد شوية.")
+        val eventId = try {
+            JSONObject(body).optString("event_id")
+        } catch (e: Exception) {
+            ""
+        }
+        if (eventId.isBlank()) throw QwenException("السيرفر ما بعتش رقم للطلب. جرّب تاني.")
+        return eventId
+    }
+
+    private fun stream(
+        host: String,
+        api: String,
+        eventId: String,
+        onPartial: (String) -> Unit
+    ): String {
+        val conn = URL("https://$host/gradio_api/call$api/$eventId")
+            .openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 5 * 60_000
+        conn.setRequestProperty("Accept", "text/event-stream")
+        conn.setRequestProperty("User-Agent", "Q-unlimited/1.10")
+        if (conn.responseCode !in 200..299) {
+            throw QwenException("السيرفر رد بخطأ (${conn.responseCode}) أثناء انتظار الرد.")
+        }
+        var last = ""
+        var failure: String? = null
+        BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                if (QwenApi.stopRequested) throw StoppedException("اتوقف بناءً على طلبك.")
+                val l = line!!.trim()
+                if (!l.startsWith("data:")) continue
+                val data = l.removePrefix("data:").trim()
+                if (data.isEmpty() || data == "null") continue
+                val parsed = parse(data)
+                parsed.error?.let { failure = it }
+                if (parsed.text.length > last.length) {
+                    last = parsed.text
+                    onPartial(last)
+                }
+            }
+        }
+        val answer = last.trim()
+        if (answer.isEmpty()) {
+            throw QwenException(failure ?: "الرد وصل فاضي. جرّب تاني.")
+        }
+        return answer
+    }
+
+    private class Parsed(val text: String, val error: String?)
+
+    private fun parse(data: String): Parsed = try {
+        when (val value = JSONTokener(data).nextValue()) {
+            is JSONArray -> valueOf(value.opt(0))
+            is JSONObject -> valueOf(value)
+            is String -> Parsed(value, null)
+            else -> Parsed("", null)
+        }
+    } catch (e: Exception) {
+        Parsed("", null)
+    }
+
+    private fun valueOf(value: Any?): Parsed = when (value) {
+        is String -> Parsed(value, null)
+        is JSONObject -> {
+            val error = value.optString("error")
+            if (error.isNotBlank() && error != "null") Parsed("", error)
+            else Parsed(
+                value.optString("content")
+                    .ifBlank { value.optString("text") }
+                    .ifBlank { value.optString("message") },
+                null
+            )
+        }
+        is JSONArray -> valueOf(value.opt(0))
+        else -> Parsed("", null)
+    }
+
+    private val CHAT_PARAMS = listOf("message", "prompt", "question", "text", "query")
+}

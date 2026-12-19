@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,6 +89,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -239,6 +241,7 @@ class MainActivity : ComponentActivity() {
         ThemeBus.darkMode.value = prefs.getString("dark_mode", "auto") ?: "auto"
         UiPrefs.fontScale.value = prefs.getFloat("font_scale", 1f)
         ServerBus.current.value = prefs.getString("server_host", "") ?: ""
+        ModelBus.current.value = ModelPrefs.current(this)
 
         // One-time MIUI guidance if battery optimization still applies.
         val pm = getSystemService(PowerManager::class.java)
@@ -408,92 +411,148 @@ private fun PrivacyGate(palette: Palette, onAccept: () -> Unit) {
     }
 }
 
-/** About screen: version, developer, repo link, and a manual update check. */
+/** About screen: his logo, this build, how to reach him, and an in-app update. */
 @Composable
 private fun AboutDialog(palette: Palette, onClose: () -> Unit) {
     val context = LocalContext.current
     val version = remember { appVersion(context) }
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("") }
-    var updateTag by remember { mutableStateOf<String?>(null) }
-    var apkUrl by remember { mutableStateOf<String?>(null) }
-    var apkSha by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+
+    fun check() {
+        if (busy) return
+        error = null
+        status = "بيدوّر على تحديث…"
+        busy = true
+        scope.launch {
+            val release = withContext(Dispatchers.IO) { Updater.latest() }
+            if (release == null) {
+                busy = false
+                status = ""
+                error = "مش قادر أوصل لجيت هاب. اتأكد من النت وجرّب تاني."
+                return@launch
+            }
+            if (!Updater.isNewer(release.tag, version)) {
+                busy = false
+                status = "إنت على آخر نسخة ($version)."
+                return@launch
+            }
+            val url = release.apkUrl
+            if (url.isNullOrBlank()) {
+                busy = false
+                status = ""
+                error = "النسخة ${release.tag} منشورة من غير ملف APK. جرّب تاني بعد شوية."
+                return@launch
+            }
+            status = "فيه نسخة أحدث: ${release.tag} — بينزّل جوّه التطبيق…"
+            withContext(Dispatchers.IO) {
+                Updater.downloadAndInstall(
+                    context, url, release.sha256,
+                    onProgress = { pct ->
+                        scope.launch { status = "بينزّل التحديث… $pct%" }
+                    },
+                    onDone = { failure ->
+                        scope.launch {
+                            busy = false
+                            if (failure == null) {
+                                status = "خلص التنزيل. كمّل من نافذة التثبيت."
+                            } else {
+                                status = ""
+                                error = failure
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = palette.drawerBg,
         title = { Text("عن التطبيق", color = palette.text) },
         text = {
-            Column {
-                Text("Qwen4 شات", fontWeight = FontWeight.Bold, color = palette.text, fontSize = 17.sp)
-                Spacer(Modifier.height(4.dp))
-                Text("الإصدار $version", color = palette.muted, fontSize = 14.sp)
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "محادثة مع نموذج Qwen4 عبر Hugging Face.\n" +
-                        "تطوير: أحمد توفيق — مكتب أحمد توفيق للمحاسبة، الإسكندرية.",
-                    color = palette.text, fontSize = 14.sp, lineHeight = 21.sp
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(20.dp))
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    REPO_URL,
-                    color = palette.muted, fontSize = 12.sp,
-                    modifier = Modifier.clickable { openUrl(context, REPO_URL) }
+                    "Q unlimited",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.text
                 )
+                Text("الإصدار $version", fontSize = 13.sp, color = palette.muted)
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.inputBorder)
+                AboutRow(palette, "تصميم", "المحاسب القانوني أحمد توفيق")
+                AboutRow(palette, "المكان", "الإسكندرية")
+                AboutRow(palette, "موبايل", "01270180195") {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:01270180195")))
+                    } catch (e: Exception) { /* no dialer */ }
+                }
+                AboutRow(palette, "الإيميل", "ebnalex@gmail.com") {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:ebnalex@gmail.com")))
+                    } catch (e: Exception) { /* no mail app */ }
+                }
+                AboutRow(palette, "GitHub", "tefaalexandria/q-unlimited") {
+                    openUrl(context, REPO_URL)
+                }
                 if (status.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    Text(status, color = palette.muted, fontSize = 13.sp)
+                    Text(status, color = palette.muted, fontSize = 12.sp)
                 }
-                updateTag?.let { tag ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (busy) "بينزّل التحديث…" else "نزّل وثبّت $tag",
-                        color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable(enabled = !busy) {
-                            val url = apkUrl
-                            if (url == null) {
-                                openUrl(context, "$REPO_URL/releases/latest")
-                                return@clickable
-                            }
-                            busy = true
-                            status = "بيبدأ التنزيل…"
-                            Thread {
-                                Updater.downloadAndInstall(
-                                    context, url, apkSha,
-                                    onProgress = { pct -> status = "نزّل $pct%" },
-                                    onDone = { error ->
-                                        busy = false
-                                        status = error ?: "خلص التنزيل. كمّل من نافذة التثبيت."
-                                    }
-                                )
-                            }.start()
-                        }
-                    )
+                error?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, color = palette.error, fontSize = 12.sp)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("تم") } },
-        dismissButton = {
-            TextButton(onClick = {
-                status = "بيدور على تحديث…"
-                updateTag = null
-                scope.launch {
-                    val release = withContext(Dispatchers.IO) { Updater.latest() }
-                    status = when {
-                        release == null -> "مش قادر أوصل لجيت هاب. جرّب تاني."
-                        !Updater.isNewer(release.tag, version) -> "إنت على آخر نسخة."
-                        else -> "فيه نسخة أحدث: ${release.tag}"
-                    }
-                    if (release != null && Updater.isNewer(release.tag, version)) {
-                        updateTag = release.tag
-                        apkUrl = release.apkUrl
-                        apkSha = release.sha256
-                    }
-                }
-            }) { Text("تحقق من التحديث") }
-        }
+        confirmButton = {
+            TextButton(onClick = { check() }, enabled = !busy) {
+                Text(if (busy) "بيدوّر…" else "ابحث عن تحديث", color = palette.text)
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("تم", color = palette.muted) } }
     )
+}
+
+/** One line of the About card: label on one side, value on the other. */
+@Composable
+private fun AboutRow(
+    palette: Palette,
+    label: String,
+    value: String,
+    onClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 12.sp, color = palette.muted)
+        Spacer(Modifier.weight(1f))
+        Text(
+            value,
+            fontSize = 12.sp,
+            color = if (onClick != null) palette.accent else palette.text,
+            fontWeight = if (onClick != null) FontWeight.Bold else FontWeight.Normal
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -738,6 +797,11 @@ private fun ChatRoot(
     var showFont by remember { mutableStateOf(false) }
     var showServers by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
+    var showModels by remember { mutableStateOf(false) }
+    var showComparePicker by remember { mutableStateOf(false) }
+    var screen by remember { mutableStateOf("chat") }
+    var compareIds by remember { mutableStateOf(ModelPrefs.compareIds(context)) }
+    val currentModel by ModelBus.current.collectAsState()
     var pendingExport by remember { mutableStateOf<String?>(null) }
     val createDoc = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -857,6 +921,35 @@ private fun ChatRoot(
                         ) {
                             Text("اختيار السيرفر", fontSize = 15.sp, color = palette.text)
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showModels = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("النموذج", fontSize = 15.sp, color = palette.text)
+                            Text(
+                                currentModel.name,
+                                fontSize = 11.sp,
+                                color = palette.muted
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                CompareBus.prepare(ModelCatalog.list(compareIds))
+                                screen = "compare"
+                                scope.launch { drawerState.close() }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("مقارنة النماذج", fontSize = 15.sp, color = palette.text)
                     }
                     Row(
                         modifier = Modifier
@@ -983,17 +1076,60 @@ private fun ChatRoot(
             }
         }
     ) {
-        ChatScreen(
-            palette = palette,
-            onOpenDrawer = { scope.launch { drawerState.open() } },
-            onNewChat = { db.openConversation(null) },
-            onSend = onSend,
-            onRegenerate = onRegenerate
-        )
+        if (screen == "compare") {
+            CompareScreen(
+                palette = palette,
+                models = ModelCatalog.list(compareIds),
+                onBack = { screen = "chat" },
+                onPickModels = { showComparePicker = true },
+                onRun = { question ->
+                    CompareBus.prepare(ModelCatalog.list(compareIds))
+                    ChatService.startCompare(context, question, compareIds)
+                }
+            )
+        } else {
+            ChatScreen(
+                palette = palette,
+                modelName = currentModel.name,
+                onOpenModels = { showModels = true },
+                onOpenDrawer = { scope.launch { drawerState.open() } },
+                onNewChat = { db.openConversation(null) },
+                onSend = onSend,
+                onRegenerate = onRegenerate
+            )
+        }
     }
 
     if (showAbout) {
         AboutDialog(palette = palette, onClose = { showAbout = false })
+    }
+
+    if (showModels) {
+        ModelPickerDialog(
+            palette = palette,
+            multi = false,
+            selected = listOf(currentModel.id),
+            onConfirm = { ids ->
+                ids.firstOrNull()?.let { ModelPrefs.select(context, ModelCatalog.byId(it)) }
+                showModels = false
+            },
+            onClose = { showModels = false }
+        )
+    }
+
+    if (showComparePicker) {
+        ModelPickerDialog(
+            palette = palette,
+            multi = true,
+            selected = compareIds,
+            onConfirm = { ids ->
+                compareIds = ids
+                ModelPrefs.setCompareIds(context, ids)
+                CompareBus.prepare(ModelCatalog.list(ids))
+                showComparePicker = false
+            },
+            onClose = { showComparePicker = false }
+        )
     }
 
     if (showBackup) {
@@ -1345,6 +1481,8 @@ private fun SuggestionChips(palette: Palette, onPick: (String) -> Unit) {
 @Composable
 private fun ChatScreen(
     palette: Palette,
+    modelName: String,
+    onOpenModels: () -> Unit,
     onOpenDrawer: () -> Unit,
     onNewChat: () -> Unit,
     onSend: (String) -> Unit,
@@ -1396,13 +1534,22 @@ private fun ChatScreen(
             IconButton(onClick = onOpenDrawer) {
                 Icon(IconMenu, "المحادثات", tint = palette.text)
             }
-            Text(
-                "Q unlimited",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.text,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Q unlimited",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text
+                )
+                Text(
+                    modelName,
+                    fontSize = 11.sp,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onOpenModels() }
+                )
+            }
             IconButton(onClick = onNewChat) {
                 Icon(IconCompose, "محادثة جديدة", tint = palette.text)
             }

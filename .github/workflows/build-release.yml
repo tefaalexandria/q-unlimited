@@ -1,0 +1,46 @@
+name: build-release
+
+# Builds the release APK in CI and uploads it. The key that signs the file
+# never leaves the machine that holds it: this job signs with a throwaway key
+# only so the build can finish, and the real signing happens after download.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Throwaway signing key for the CI build
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ci.jks" \
+            -storepass ciqunlimited -keypass ciqunlimited \
+            -alias qwen4chat-release -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=ci"
+          printf 'storeFile=%s\nstorePassword=ciqunlimited\nkeyAlias=qwen4chat-release\nkeyPassword=ciqunlimited\n' \
+            "$RUNNER_TEMP/ci.jks" > keystore.properties
+
+      - name: Build release APK
+        run: gradle --no-daemon assembleRelease
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

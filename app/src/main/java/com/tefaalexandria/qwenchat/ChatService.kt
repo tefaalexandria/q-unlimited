@@ -46,6 +46,38 @@ class ChatService : Service() {
             QwenApi.stopRequested = true
             return START_STICKY
         }
+        if (intent?.action == ACTION_COMPARE) {
+            val question = intent.getStringExtra(EXTRA_QUESTION).orEmpty()
+            val ids = intent.getStringArrayListExtra(EXTRA_MODELS)?.toList().orEmpty()
+            startForegroundCompat(workingNotification("بنقارن بين النماذج…"))
+            acquireWakeLock()
+            QwenApi.stopRequested = false
+            scope.launch {
+                val ok = try {
+                    CompareBus.run(question, ModelCatalog.list(ids))
+                    true
+                } catch (e: Exception) {
+                    false
+                } finally {
+                    releaseWakeLock()
+                }
+                val manager = getSystemService(NotificationManager::class.java)
+                manager.notify(
+                    NOTIF_READY_ID,
+                    NotificationCompat.Builder(this@ChatService, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_launcher)
+                        .setContentTitle(if (ok) "المقارنة جاهزة" else "المقارنة وقعت فيها مشكلة")
+                        .setContentText("اضغط عشان تشوف الردود")
+                        .setContentIntent(openAppIntent(null))
+                        .setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                        .build()
+                )
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return START_STICKY
+        }
         val convId = db.pendingConversationId()
         startForegroundCompat(waitingNotification(convId))
         val prompt = db.pendingPrompt()
@@ -65,10 +97,16 @@ class ChatService : Service() {
         }
         QwenApi.stopRequested = false
         acquireWakeLock()
+        val model = ModelPrefs.current(this)
+        // The original Qwen4 Space has its own resumable queue; every other
+        // server answers in one streaming response, so a retry just re-asks.
+        val resumable = model.kind == ModelKind.GRADIO && model.id == DEFAULT_MODEL_ID
         val existingEvent = db.pendingEvent()
         scope.launch {
             try {
-                val reply = if (!existingEvent.isNullOrBlank()) {
+                val reply = if (!resumable) {
+                    ChatClient.ask(model, prompt) { db.setPendingPartial(it) }
+                } else if (!existingEvent.isNullOrBlank()) {
                     // Resume the already-submitted request (reconnecting the
                     // SSE stream as needed). Resubmit ONLY if the server
                     // explicitly lost the request; never on a plain
@@ -164,6 +202,16 @@ class ChatService : Service() {
         stopSelf()
     }
 
+    private fun workingNotification(title: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle(title)
+            .setContentText("ممكن تخرج من التطبيق عادي، النتيجة هتوصلك هنا")
+            .setContentIntent(openAppIntent(null))
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
     private fun waitingNotification(convId: Long?): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
@@ -217,13 +265,26 @@ class ChatService : Service() {
         private const val CHANNEL_ID = "qwen_replies"
         private const val NOTIF_WAITING_ID = 1001
         private const val NOTIF_READY_ID = 1002
+        private const val DEFAULT_MODEL_ID = "qwen4-35b"
         const val ACTION_STOP = "com.tefaalexandria.qwenchat.STOP"
+        const val ACTION_COMPARE = "com.tefaalexandria.qwenchat.COMPARE"
         const val EXTRA_CONVERSATION_ID = "conversation_id"
+        const val EXTRA_QUESTION = "question"
+        const val EXTRA_MODELS = "models"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(
                 context, Intent(context, ChatService::class.java)
             )
+        }
+
+        fun startCompare(context: Context, question: String, modelIds: List<String>) {
+            val intent = Intent(context, ChatService::class.java).apply {
+                action = ACTION_COMPARE
+                putExtra(EXTRA_QUESTION, question)
+                putStringArrayListExtra(EXTRA_MODELS, ArrayList(modelIds))
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
