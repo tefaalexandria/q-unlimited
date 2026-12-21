@@ -34,8 +34,25 @@ object Updater {
             ?.groupValues?.get(1) ?: return null
         val apk = Regex("\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"")
             .find(body)?.groupValues?.get(1)
-        return Release(tag, apk, shaFor(body, apk))
+        var sha = shaFor(body, apk)
+        // مفيش بصمة جوه الريليس نفسه؟ الريليس بينشر البصمة في ملف جنبه، فنقراها من هناك
+        if (sha.isBlank()) {
+            val side = sidecarUrl(body)
+            if (side != null) sha = shaFromText(getText(side) ?: "")
+        }
+        return Release(tag, apk, sha)
     }
+
+    /** عنوان ملف `<apk>.sha256` اللي الريليس بينشره جنب الـAPK، لو موجود. */
+    fun sidecarUrl(body: String): String? {
+        val m = Regex("\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk\\.sha256)\"")
+            .find(body) ?: return null
+        return m.groupValues.getOrNull(1)
+    }
+
+    /** أول بصمة sha256 (٦٤ حرف hex) في ملف البصمة. */
+    fun shaFromText(text: String): String =
+        Regex("\\b[0-9a-fA-F]{64}\\b").find(text)?.value?.lowercase() ?: ""
 
     /** The digest that belongs to the APK asset: GitHub prints it just before that asset's download URL. */
     fun shaFor(body: String, apkUrl: String?): String {

@@ -798,6 +798,11 @@ private fun ChatRoot(
     var showBackup by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var showComparePicker by remember { mutableStateOf(false) }
+    // فحص التحديث أول ما التطبيق يتفتح: لو فيه نسخة أحدث على جيت هاب يظهر تنبيه، وهو اللي يقرر
+    var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
+    var updateProgress by remember { mutableStateOf(-1) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    var updateDismissed by remember { mutableStateOf(false) }
     var screen by remember { mutableStateOf("chat") }
     var compareIds by remember { mutableStateOf(ModelPrefs.compareIds(context)) }
     val currentModel by ModelBus.current.collectAsState()
@@ -1226,6 +1231,62 @@ private fun ChatRoot(
                     .edit().putString("theme", picked).apply()
             },
             onClose = { showThemes = false }
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        val rel = withContext(Dispatchers.IO) { Updater.latest() }
+        if (rel != null && !rel.apkUrl.isNullOrBlank() && Updater.isNewer(rel.tag, appVersion(context))) {
+            updateRelease = rel
+        }
+    }
+
+    val pendingUpdate = updateRelease
+    if (pendingUpdate != null && !updateDismissed) {
+        AlertDialog(
+            onDismissRequest = { updateDismissed = true },
+            title = { Text("فيه نسخة جديدة") },
+            text = {
+                Text(
+                    when {
+                        updateProgress >= 0 -> "بنزّل التحديث… $updateProgress%"
+                        updateError != null -> updateError!!
+                        else -> "نزلت نسخة " + pendingUpdate.tag + ". التطبيق هينزّل الملف ويتأكد من بصمته قبل التثبيت."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = updateProgress < 0,
+                    onClick = {
+                        updateError = null
+                        updateProgress = 0
+                        scope.launch {
+                            val url = pendingUpdate.apkUrl
+                            if (url.isNullOrBlank()) {
+                                updateProgress = -1
+                                updateError = "النسخة " + pendingUpdate.tag + " منشورة من غير ملف APK."
+                                return@launch
+                            }
+                            withContext(Dispatchers.IO) {
+                                Updater.downloadAndInstall(
+                                    context, url, pendingUpdate.sha256,
+                                    onProgress = { pct -> scope.launch { updateProgress = pct } },
+                                    onDone = { failure ->
+                                        scope.launch {
+                                            updateProgress = -1
+                                            if (failure == null) updateDismissed = true else updateError = failure
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                ) { Text("تحديث") }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateDismissed = true }) { Text("بعدين") }
+            }
         )
     }
 
