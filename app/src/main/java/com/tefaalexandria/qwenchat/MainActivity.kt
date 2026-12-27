@@ -1751,6 +1751,13 @@ internal fun MdBody(
     modifier: Modifier = Modifier
 ) {
     val mono = androidx.compose.ui.text.font.FontFamily.Monospace
+    // Direction follows the first strong character of each paragraph, so an
+    // English reply reads left-to-right inside an Arabic screen and the colon
+    // stops jumping to the start of the line. Each line is decided on its own.
+    val direction = androidx.compose.ui.text.TextStyle(
+        textDirection = androidx.compose.ui.text.style.TextDirection.Content,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Start
+    )
     Column(modifier) {
         Md.blocks(text).forEach { block ->
             if (block.code) {
@@ -1764,6 +1771,7 @@ internal fun MdBody(
                 ) {
                     Text(
                         block.text,
+                        style = direction,
                         fontFamily = mono,
                         fontSize = (13 * scale).sp,
                         lineHeight = (19 * scale).sp,
@@ -1774,6 +1782,7 @@ internal fun MdBody(
                 val body = block.text.split("\n").joinToString("\n") { Md.clean(it) }
                 Text(
                     Md.inline(body, color, palette.inputBorder, mono),
+                    style = direction,
                     fontSize = (16 * scale).sp,
                     lineHeight = (26 * scale).sp,
                     color = color
