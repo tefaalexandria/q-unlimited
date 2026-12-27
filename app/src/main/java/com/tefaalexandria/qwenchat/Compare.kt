@@ -599,13 +599,13 @@ fun ModelPickerDialog(
                         val state = status[model.id]
                         Text(
                             when (state) {
-                                null -> "بيتحقق…"
+                                null, "بيتسأل…" -> "بنسأله…"
                                 "شغال" -> "شغال"
-                                else -> "مش متاح"
+                                else -> "مش بيرد"
                             },
                             fontSize = 11.sp,
                             color = when (state) {
-                                null -> palette.muted
+                                null, "بيتسأل…" -> palette.muted
                                 "شغال" -> palette.accent
                                 else -> palette.error
                             },
