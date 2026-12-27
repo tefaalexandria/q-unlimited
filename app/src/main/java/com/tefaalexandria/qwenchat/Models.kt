@@ -95,7 +95,7 @@ object ModelCatalog {
         // ---------------------------------------------------------- uncensored
         horde(
             "koboldcpp/L3-8B-Lunaris-v1.i1-Q4_K_M", "L3 8B Lunaris", "Llama 3",
-            "خفيف وسريع — غير مقيّد", false
+            "خفيف وسريع", false
         ),
         horde(
             "koboldcpp/Qwen4-35B-A3B-Uncensored", "Qwen4 35B A3B Uncensored", "Qwen",
@@ -103,7 +103,7 @@ object ModelCatalog {
         ),
         horde(
             "koboldcpp/Qwen3.5-35B-A3B-heretic-v2", "Qwen3.5 35B A3B Heretic v2", "Qwen",
-            "heretic — غير مقيّد", false
+            "heretic — قيود أقل", false
         ),
         horde(
             "koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic",

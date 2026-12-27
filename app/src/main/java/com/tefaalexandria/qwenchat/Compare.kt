@@ -471,6 +471,12 @@ private fun AnswerCard(
     }
 }
 
+/** "note · غير مقيّد", without repeating a type the note already states. */
+private fun label(model: AiModel): String {
+    val note = model.note.ifBlank { model.family }
+    return if (note.contains(model.kindLabel)) note else "$note · ${model.kindLabel}"
+}
+
 /**
  * Model list. In single mode it sets the model for the chat; in multi mode it
  * picks the two or three models a comparison runs on. Every model is checked
@@ -494,19 +500,14 @@ fun ModelPickerDialog(
             ModelCatalog.all.groupBy { it.host }.forEach { (_, group) ->
                 launch(Dispatchers.IO) {
                     for (model in group) {
-                        val reachable = ChatClient.ping(model)
+                        // Only a real message decides: a listing endpoint that
+                        // refuses (some free hosts do) says nothing about chat.
+                        withContext(Dispatchers.Main) { status[model.id] = "بيتسأل…" }
+                        val live = ChatClient.probe(model)
                         withContext(Dispatchers.Main) {
-                            status[model.id] = if (reachable) "بيتسأل…" else "مش متاح"
+                            status[model.id] = if (live) "شغال" else "مش بيرد"
                         }
-                        if (reachable) {
-                            // Reachable is not the same as answering: a model
-                            // only counts as شغال after it replied for real.
-                            val live = ChatClient.probe(model)
-                            withContext(Dispatchers.Main) {
-                                status[model.id] = if (live) "شغال" else "مش بيرد"
-                            }
-                        }
-                        delay(700)
+                        delay(600)
                     }
                 }
             }
@@ -590,7 +591,7 @@ fun ModelPickerDialog(
                                 color = palette.text
                             )
                             Text(
-                                (model.note.ifBlank { model.family }) + " · " + model.kindLabel,
+                                label(model),
                                 fontSize = 11.sp,
                                 color = if (model.censored) palette.muted else palette.accent
                             )
