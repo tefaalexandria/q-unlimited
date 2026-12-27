@@ -47,7 +47,7 @@ object ModelCatalog {
     private const val HORDE_MODELS = "https://oai.aihorde.net/v1/models"
     // AI Horde rejects a Bearer header for the anonymous key: the keyless front
     // only works when no Authorization header is sent at all.
-    private const val HORDE_KEY: String? = null
+    private val HORDE_KEY: String? = null
     private const val AFLLM_BASE = "https://api.apillmfree.com/v1/chat/completions"
 
     private fun horde(id: String, name: String, family: String, note: String, censored: Boolean) =
