@@ -177,7 +177,7 @@ class ChatService : Service() {
                     getSharedPreferences("qwenchat", MODE_PRIVATE)
                         .edit().putString("server_host", moved).apply()
                     QwenApi.stopRequested = false
-                    askOnce()
+                    askOne(model.copy(host = moved, api = null))
                 }
                 db.addMessage(targetConversation(convId), "assistant", reply)
                 finish(success = true, convId = convId)

@@ -45,7 +45,9 @@ object ModelCatalog {
 
     private const val HORDE_BASE = "https://oai.aihorde.net/v1/chat/completions"
     private const val HORDE_MODELS = "https://oai.aihorde.net/v1/models"
-    private const val HORDE_KEY = "0000000000"
+    // AI Horde rejects a Bearer header for the anonymous key: the keyless front
+    // only works when no Authorization header is sent at all.
+    private const val HORDE_KEY: String? = null
     private const val AFLLM_BASE = "https://api.apillmfree.com/v1/chat/completions"
 
     private fun horde(id: String, name: String, family: String, note: String, censored: Boolean) =
@@ -157,10 +159,27 @@ object ModelCatalog {
             modelsUrl = "https://text.pollinations.ai/models",
             censored = true
         ),
-        freeAi("qwen3-8b", "Qwen3 8B (Free.ai)", "مجاني من غير مفتاح — بيرد في ثانية"),
-        freeAi("qwen-coder", "Qwen Coder (Free.ai)", "للكود — من غير مفتاح"),
-        freeAi("deepseek-r1", "DeepSeek R1 (Free.ai)", "بيفكر قبل الرد"),
-        freeAi("auto-fast", "Free.ai Auto Fast", "أسرع اختيار عندهم"),
+        freeAi("auto-fast", "Free.ai Auto Fast", "أسرع اختيار عندهم — ٠.٤٨ ثانية"),
+        freeAi("auto-coding", "Free.ai Auto Coding", "للكود — ٠.٣٥ ثانية"),
+        freeAi("auto-reasoning", "Free.ai Auto Reasoning", "بيفكر قبل الرد — ٠.٥٣ ثانية"),
+        AiModel(
+            "kilo-flint", "Recursive Flint v1.1 (Kilo)", "Kilo Gateway",
+            "api.kilo.ai", ModelKind.OPENAI,
+            note = "من غير مفتاح — ١.١٣ ثانية",
+            baseUrl = "https://api.kilo.ai/v1/chat/completions",
+            wireModel = "recursive/flint-v1.1:free",
+            modelsUrl = "https://api.kilo.ai/v1/models",
+            censored = true
+        ),
+        AiModel(
+            "llm7-gptoss", "GPT-OSS 20B (LLM7)", "LLM7.io",
+            "api.llm7.io", ModelKind.OPENAI,
+            note = "من غير مفتاح — بيرد من حقل reasoning",
+            baseUrl = "https://api.llm7.io/v1/chat/completions",
+            wireModel = "gpt-oss:20b",
+            modelsUrl = "https://api.llm7.io/v1/models",
+            censored = true
+        ),
         AiModel(
             "kilo-small", "Kilo Auto Small", "Kilo Gateway",
             "api.kilo.ai", ModelKind.OPENAI,
@@ -174,14 +193,12 @@ object ModelCatalog {
             "Mistral-Small-3.2-24B-Instruct-2506", "Mistral Small 3.2 24B (OVH)",
             "من غير مفتاح — بيرد في ثانية"
         ),
+        ovh("gpt-oss-20b", "GPT-OSS 20B (OVH)", "من غير مفتاح — ٠.٧٣ ثانية"),
+        ovh("gpt-oss-120b", "GPT-OSS 120B (OVH)", "الأكبر عند OVH — ٠.٦٨ ثانية"),
         ovh("qwen3-vl-30b-a3b", "Qwen3 VL 30B A3B (OVH)", "من غير مفتاح — بيفهم صور"),
         horde(
             "Qwen/Qwen4-35B-A3B", "Qwen4 35B A3B", "Qwen",
             "النسخة العادية المقيّدة", true
-        ),
-        horde(
-            "Qwen/Qwen3.8-Flash-Next", "Qwen3.8 Flash Next", "Qwen",
-            "مقيّد — سريع", true
         ),
         horde(
             "koboldcpp/gemma-4-E4B-it", "Gemma 4 E4B", "Gemma",
