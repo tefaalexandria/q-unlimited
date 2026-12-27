@@ -53,6 +53,28 @@ object ChatClient {
         throw last ?: EmptyReplyException("الرد وصل فاضي. جرّب تاني.")
     }
 
+    /**
+     * The order a request walks when a model refuses or dies: the chosen model
+     * first, then the other models with the providers interleaved, uncensored
+     * before censored, so one dead provider never leaves the app with nothing.
+     */
+    fun failoverChain(start: AiModel): List<AiModel> {
+        val uncensored = ModelCatalog.all.filter { !it.censored && it.id != start.id }
+        val censored = ModelCatalog.all.filter { it.censored && it.id != start.id }
+        // Round-robin across providers so two entries from the same host are
+        // never tried back to back.
+        fun interleave(list: List<AiModel>): List<AiModel> {
+            val byHost = LinkedHashMap<String, ArrayDeque<AiModel>>()
+            list.forEach { byHost.getOrPut(it.host) { ArrayDeque() }.addLast(it) }
+            val out = ArrayList<AiModel>()
+            while (byHost.values.any { it.isNotEmpty() }) {
+                byHost.values.forEach { q -> q.removeFirstOrNull()?.let { out.add(it) } }
+            }
+            return out
+        }
+        return listOf(start) + interleave(uncensored) + interleave(censored)
+    }
+
     private fun askOnce(model: AiModel, prompt: String, onPartial: (String) -> Unit): String =
         when (model.kind) {
             ModelKind.OPENAI -> askOpenAi(model, prompt, onPartial)

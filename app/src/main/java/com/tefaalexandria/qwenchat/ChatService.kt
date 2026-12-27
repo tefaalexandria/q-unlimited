@@ -105,8 +105,8 @@ class ChatService : Service() {
         scope.launch {
             // One attempt at the reply, so a failure can be retried after the
             // app has moved to a server that actually answers.
-            suspend fun askOnce(): String = if (!resumable) {
-                ChatClient.ask(model, prompt) { db.setPendingPartial(it) }
+            suspend fun askOne(m: AiModel): String = if (m.kind != ModelKind.GRADIO || m.id != DEFAULT_MODEL_ID) {
+                ChatClient.ask(m, prompt) { db.setPendingPartial(it) }
             } else if (!existingEvent.isNullOrBlank()) {
                 // Resume the already-submitted request (reconnecting the SSE
                 // stream as needed). Resubmit ONLY if the server explicitly
@@ -138,9 +138,35 @@ class ChatService : Service() {
                 )
             }
 
+            // Walk the failover chain: the chosen model, then the other
+            // providers' models (uncensored first). The first one that answers
+            // becomes the model the app stays on.
+            suspend fun askWithFailover(): String {
+                var last: Exception? = null
+                for (m in ChatClient.failoverChain(model)) {
+                    if (QwenApi.stopRequested) throw StoppedException("اتوقف بناءً على طلبك.")
+                    try {
+                        val text = askOne(m)
+                        if (text.isNotBlank()) {
+                            if (m.id != model.id) {
+                                ModelPrefs.select(this@ChatService, m)
+                                ModelBus.current.value = m
+                            }
+                            return text
+                        }
+                        last = EmptyReplyException("الرد وصل فاضي.")
+                    } catch (e: StoppedException) {
+                        throw e
+                    } catch (e: Exception) {
+                        last = e
+                    }
+                }
+                throw last ?: QwenException("مفيش نموذج رد. جرّب تاني.")
+            }
+
             try {
                 val reply = try {
-                    askOnce()
+                    askWithFailover()
                 } catch (e: QwenException) {
                     // The Space may have gone quiet or lost the request. Before
                     // showing an error, find a server that answers, switch to it,

@@ -63,6 +63,32 @@ object ModelCatalog {
             censored = censored
         )
 
+    private fun freeAi(model: String, name: String, note: String) = AiModel(
+        id = "freeai-" + model.replace('.', '-'),
+        name = name,
+        family = "Free.ai",
+        host = "api.free.ai",
+        kind = ModelKind.OPENAI,
+        note = note,
+        baseUrl = "https://api.free.ai/v1/chat/completions",
+        wireModel = model,
+        modelsUrl = "https://api.free.ai/v1/models",
+        censored = true
+    )
+
+    private fun ovh(model: String, name: String, note: String) = AiModel(
+        id = "ovh-" + model.lowercase().replace('.', '-').replace('_', '-'),
+        name = name,
+        family = "OVHcloud",
+        host = "oai.endpoints.kepler.ai.cloud.ovh.net",
+        kind = ModelKind.OPENAI,
+        note = note,
+        baseUrl = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
+        wireModel = model,
+        modelsUrl = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models",
+        censored = true
+    )
+
     val all: List<AiModel> = listOf(
         // ---------------------------------------------------------- uncensored
         horde(
@@ -131,6 +157,24 @@ object ModelCatalog {
             modelsUrl = "https://text.pollinations.ai/models",
             censored = true
         ),
+        freeAi("qwen3-8b", "Qwen3 8B (Free.ai)", "مجاني من غير مفتاح — بيرد في ثانية"),
+        freeAi("qwen-coder", "Qwen Coder (Free.ai)", "للكود — من غير مفتاح"),
+        freeAi("deepseek-r1", "DeepSeek R1 (Free.ai)", "بيفكر قبل الرد"),
+        freeAi("auto-fast", "Free.ai Auto Fast", "أسرع اختيار عندهم"),
+        AiModel(
+            "kilo-small", "Kilo Auto Small", "Kilo Gateway",
+            "api.kilo.ai", ModelKind.OPENAI,
+            note = "من غير مفتاح — بيرد في نص ثانية",
+            baseUrl = "https://api.kilo.ai/v1/chat/completions",
+            wireModel = "kilo-auto/small",
+            modelsUrl = "https://api.kilo.ai/v1/models",
+            censored = true
+        ),
+        ovh(
+            "Mistral-Small-3.2-24B-Instruct-2506", "Mistral Small 3.2 24B (OVH)",
+            "من غير مفتاح — بيرد في ثانية"
+        ),
+        ovh("qwen3-vl-30b-a3b", "Qwen3 VL 30B A3B (OVH)", "من غير مفتاح — بيفهم صور"),
         horde(
             "Qwen/Qwen4-35B-A3B", "Qwen4 35B A3B", "Qwen",
             "النسخة العادية المقيّدة", true
@@ -142,14 +186,6 @@ object ModelCatalog {
         horde(
             "koboldcpp/gemma-4-E4B-it", "Gemma 4 E4B", "Gemma",
             "جوجل — مقيّد", true
-        ),
-        horde(
-            "koboldcpp/Qwen3-8B", "Qwen3 8B", "Qwen",
-            "مقيّد — خفيف", true
-        ),
-        horde(
-            "koboldcpp/Qwen3.5-4B", "Qwen3.5 4B", "Qwen",
-            "مقيّد — صغير", true
         ),
         horde(
             "koboldcpp/Llama-3.2-3B-Instruct", "Llama 3.2 3B", "Llama",
