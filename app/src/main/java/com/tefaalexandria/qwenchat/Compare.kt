@@ -52,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -488,19 +489,24 @@ fun ModelPickerDialog(
 
     LaunchedEffect(Unit) {
         coroutineScope {
-            ModelCatalog.all.forEach { model ->
+            // One worker per provider, not per model: AI Horde refuses more
+            // than two requests a second, so its models are checked in turn.
+            ModelCatalog.all.groupBy { it.host }.forEach { (_, group) ->
                 launch(Dispatchers.IO) {
-                    val reachable = ChatClient.ping(model)
-                    withContext(Dispatchers.Main) {
-                        status[model.id] = if (reachable) "بيتسأل…" else "مش متاح"
-                    }
-                    if (reachable) {
-                        // Reachable is not the same as answering: a model only
-                        // counts as شغال after it replied to a real message.
-                        val live = ChatClient.probe(model)
+                    for (model in group) {
+                        val reachable = ChatClient.ping(model)
                         withContext(Dispatchers.Main) {
-                            status[model.id] = if (live) "شغال" else "مش بيرد"
+                            status[model.id] = if (reachable) "بيتسأل…" else "مش متاح"
                         }
+                        if (reachable) {
+                            // Reachable is not the same as answering: a model
+                            // only counts as شغال after it replied for real.
+                            val live = ChatClient.probe(model)
+                            withContext(Dispatchers.Main) {
+                                status[model.id] = if (live) "شغال" else "مش بيرد"
+                            }
+                        }
+                        delay(700)
                     }
                 }
             }
@@ -509,8 +515,12 @@ fun ModelPickerDialog(
 
     val liveModels = ModelCatalog.all.filter { status[it.id] == "شغال" }
     val waiting = ModelCatalog.all.count { status[it.id] == null || status[it.id] == "بيتسأل…" }
-    // Dead servers are not listed at all: the list only shows what answers now.
-    val shown = liveModels
+    // Confirmed dead servers are not listed at all; the ones still being asked
+    // stay visible with their state so the list is usable from the first second.
+    val shown = ModelCatalog.all.filter {
+        val st = status[it.id]
+        st != "مش متاح" && st != "مش بيرد"
+    }
 
     fun toggle(id: String) {
         // Every model can be picked: the comparison asks them all at once and
