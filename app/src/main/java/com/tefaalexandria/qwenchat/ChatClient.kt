@@ -176,7 +176,10 @@ object ChatClient {
                     var piece = delta?.optString("content").orEmpty()
                     // Some llama.cpp servers open the stream with a "null" token.
                     if (piece == "null" && text.isEmpty()) piece = ""
+                    // Some keyless providers (LLM7, OVH) put the whole answer
+                    // in "reasoning" or "reasoning_content" and leave content empty.
                     val think = delta?.optString("reasoning_content").orEmpty()
+                        .ifBlank { delta?.optString("reasoning").orEmpty() }
                     if (think.isNotEmpty()) reasoning.append(think)
                     if (piece.isNotEmpty()) {
                         text.append(piece)
