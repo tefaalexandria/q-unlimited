@@ -490,14 +490,13 @@ fun ModelPickerDialog(
         coroutineScope {
             ModelCatalog.all.forEach { model ->
                 launch(Dispatchers.IO) {
-                    val ok = ChatClient.ping(model)
+                    val reachable = ChatClient.ping(model)
                     withContext(Dispatchers.Main) {
-                        status[model.id] = if (ok) "متاح" else "مش متاح"
+                        status[model.id] = if (reachable) "بيتسأل…" else "مش متاح"
                     }
-                    if (ok) {
-                        // Reachable is not the same as answering: ask it for
-                        // real before calling it شغال.
-                        withContext(Dispatchers.Main) { status[model.id] = "بنسأله…" }
+                    if (reachable) {
+                        // Reachable is not the same as answering: a model only
+                        // counts as شغال after it replied to a real message.
                         val live = ChatClient.probe(model)
                         withContext(Dispatchers.Main) {
                             status[model.id] = if (live) "شغال" else "مش بيرد"
@@ -507,6 +506,11 @@ fun ModelPickerDialog(
             }
         }
     }
+
+    val liveModels = ModelCatalog.all.filter { status[it.id] == "شغال" }
+    val waiting = ModelCatalog.all.count { status[it.id] == null || status[it.id] == "بيتسأل…" }
+    // Dead servers are not listed at all: the list only shows what answers now.
+    val shown = liveModels
 
     fun toggle(id: String) {
         // Every model can be picked: the comparison asks them all at once and
@@ -542,7 +546,23 @@ fun ModelPickerDialog(
                     )
                     Spacer(Modifier.height(8.dp))
                 }
-                ModelCatalog.all.forEach { model ->
+                Text(
+                    if (waiting > 0) {
+                        "بنتحقق من النماذج… الشغال لحد دلوقتي: ${liveModels.size}"
+                    } else {
+                        "الشغال دلوقتي: ${liveModels.size} من ${ModelCatalog.all.size}"
+                    },
+                    fontSize = 12.sp,
+                    color = if (liveModels.isEmpty() && waiting == 0) palette.error else palette.accent
+                )
+                Spacer(Modifier.height(8.dp))
+                if (liveModels.isEmpty() && waiting == 0) {
+                    Text(
+                        "مفيش نموذج ردّ دلوقتي. جرّب تفتح الليستة تاني بعد شوية.",
+                        fontSize = 12.sp, color = palette.muted
+                    )
+                }
+                shown.forEach { model ->
                     val picked = picks.contains(model.id)
                     Row(
                         modifier = Modifier
@@ -560,9 +580,9 @@ fun ModelPickerDialog(
                                 color = palette.text
                             )
                             Text(
-                                model.note.ifBlank { model.family },
+                                (model.note.ifBlank { model.family }) + " · " + model.kindLabel,
                                 fontSize = 11.sp,
-                                color = palette.muted
+                                color = if (model.censored) palette.muted else palette.accent
                             )
                         }
                         val state = status[model.id]

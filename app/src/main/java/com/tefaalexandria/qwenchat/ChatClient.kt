@@ -43,7 +43,12 @@ object ChatClient {
             }
             // Clear whatever half-answer the failed attempt left on screen.
             onPartial("")
-            if (attempt < ATTEMPTS) Thread.sleep(700L * attempt)
+            if (attempt < ATTEMPTS) {
+                // AI Horde answers a burst with 429 ("2 per 1 second"); give it
+                // room instead of burning the attempts in a second.
+                val rateLimited = last?.message?.contains("(429)") == true
+                Thread.sleep(if (rateLimited) 2_500L * attempt else 700L * attempt)
+            }
         }
         throw last ?: EmptyReplyException("الرد وصل فاضي. جرّب تاني.")
     }
@@ -58,11 +63,10 @@ object ChatClient {
     fun ping(model: AiModel): Boolean = try {
         when (model.kind) {
             ModelKind.OPENAI -> {
-                val url = model.baseUrl
-                    ?.let { it.substringBefore("/openai") + "/models" }
-                    ?: "https://${model.host}/v1/models"
+                val url = model.modelsUrl ?: "https://${model.host}/v1/models"
                 val c = open(url, 6_000, 8_000)
                 c.requestMethod = "GET"
+                model.apiKey?.let { c.setRequestProperty("Authorization", "Bearer $it") }
                 c.responseCode in 200..299
             }
             ModelKind.GRADIO -> GradioChat.hasChat(model.host)
@@ -99,10 +103,10 @@ object ChatClient {
         model: AiModel,
         prompt: String,
         onPartial: (String) -> Unit,
-        readMs: Int = 90_000
+        readMs: Int = 180_000
     ): String {
         val body = JSONObject()
-            .put("model", if (model.baseUrl != null) "openai" else "q-unlimited")
+            .put("model", model.wireModel ?: "q-unlimited")
             .put(
                 "messages",
                 JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
@@ -117,6 +121,7 @@ object ChatClient {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Accept", "text/event-stream")
+        model.apiKey?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
         conn.setFixedLengthStreamingMode(bytes.size)
         conn.outputStream.use { it.write(bytes) }

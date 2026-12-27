@@ -7,8 +7,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 enum class ModelKind { OPENAI, GRADIO }
 
 /**
- * One model the app can talk to. Every entry is a free Hugging Face Space, so
- * nothing here needs an API key or an account.
+ * One model the app can talk to. Every entry is free: a community Hugging Face
+ * Space, the keyless Pollinations / APIsFreeLLM endpoints, or the anonymous
+ * AI Horde front. Nothing here needs a paid key or an account.
  */
 data class AiModel(
     val id: String,
@@ -20,77 +21,171 @@ data class AiModel(
     val api: String? = null,
     val note: String = "",
     /** Full chat-completions URL for an OpenAI-compatible host that is not a Space. */
-    val baseUrl: String? = null
-)
+    val baseUrl: String? = null,
+    /** Model id the provider expects in the request body. */
+    val wireModel: String? = null,
+    /** Free anonymous key, when the provider wants one in the header. */
+    val apiKey: String? = null,
+    /** Where a reachability probe can look; defaults to baseUrl minus the call path. */
+    val modelsUrl: String? = null,
+    /** True when the model behind the entry refuses a lot; false for abliterated/heretic/roleplay. */
+    val censored: Boolean = true
+) {
+    /** "غير مقيّد" / "مقيّد", shown next to every model. */
+    val kindLabel: String get() = if (censored) "مقيّد" else "غير مقيّد"
+}
 
 /**
- * The models offered in the picker, most reliable first. Names are the real
- * model names; the Space behind each one is a community free server that can
- * sleep or run out of GPU quota, so the picker checks them live.
+ * The models offered in the picker. Uncensored models come first and are the
+ * default, then the censored ones; inside each group the ones that answered
+ * fastest in testing come first. Every entry is checked live before it is
+ * shown, so a sleeping server never appears as an option.
  */
 object ModelCatalog {
 
+    private const val HORDE_BASE = "https://oai.aihorde.net/v1/chat/completions"
+    private const val HORDE_MODELS = "https://oai.aihorde.net/v1/models"
+    private const val HORDE_KEY = "0000000000"
+    private const val AFLLM_BASE = "https://api.apillmfree.com/v1/chat/completions"
+
+    private fun horde(id: String, name: String, family: String, note: String, censored: Boolean) =
+        AiModel(
+            id = "horde-" + id.substringAfter('/').lowercase().replace('.', '-').replace('_', '-'),
+            name = name,
+            family = family,
+            host = "oai.aihorde.net",
+            kind = ModelKind.OPENAI,
+            note = note,
+            baseUrl = HORDE_BASE,
+            wireModel = id,
+            apiKey = HORDE_KEY,
+            modelsUrl = HORDE_MODELS,
+            censored = censored
+        )
+
     val all: List<AiModel> = listOf(
+        // ---------------------------------------------------------- uncensored
+        horde(
+            "koboldcpp/L3-8B-Lunaris-v1.i1-Q4_K_M", "L3 8B Lunaris", "Llama 3",
+            "خفيف وسريع — غير مقيّد", false
+        ),
+        horde(
+            "koboldcpp/Qwen4-35B-A3B-Uncensored", "Qwen4 35B A3B Uncensored", "Qwen",
+            "أقوى نموذج غير مقيّد على Horde", false
+        ),
+        horde(
+            "koboldcpp/Qwen3.5-35B-A3B-heretic-v2", "Qwen3.5 35B A3B Heretic v2", "Qwen",
+            "heretic — غير مقيّد", false
+        ),
+        horde(
+            "koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic",
+            "Gemma 4 26B A4B MeroMero Uncensored", "Gemma",
+            "uncensored + heretic", false
+        ),
+        horde(
+            "koboldcpp/L3-Super-Nova-RP-8B", "L3 Super Nova RP 8B", "Llama 3",
+            "للمحادثات والقصص — غير مقيّد", false
+        ),
+        horde(
+            "koboldcpp/L3-8B-Stheno-v3.4-Q4_K_M", "L3 8B Stheno v3.4", "Llama 3",
+            "RP بلا قيود", false
+        ),
+        horde(
+            "koboldcpp/L3-8B-Stheno-v3.2", "L3 8B Stheno v3.2", "Llama 3",
+            "RP بلا قيود", false
+        ),
+        horde(
+            "koboldcpp/mini-magnum-12b-v1.1", "Mini Magnum 12B v1.1", "Magnum",
+            "غير مقيّد", false
+        ),
+        horde(
+            "koboldcpp/RPBizkit-Gemma4-v2-26B-A4B", "Gemma 4 26B A4B RPBizkit v2", "Gemma",
+            "RP — قيود أقل", false
+        ),
+        horde(
+            "koboldcpp/L3-Lumimaid-8B-v0.1", "L3 Lumimaid 8B", "Llama 3",
+            "RP بلا قيود", false
+        ),
+        horde(
+            "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
+            "Gemma 4 E2B Abliterated (عربي)", "Gemma",
+            "abliterated — بيرد بالعربي", false
+        ),
+        AiModel(
+            "afllm-free", "APIsFreeLLM free-ai", "Free AI",
+            "api.apillmfree.com", ModelKind.OPENAI,
+            note = "أسرع واحد فيهم — من غير مفتاح",
+            baseUrl = AFLLM_BASE,
+            wireModel = "free-ai",
+            modelsUrl = "https://api.apillmfree.com/v1/models",
+            censored = false
+        ),
+
+        // ------------------------------------------------------------ censored
         AiModel(
             "pollinations", "Pollinations", "Pollinations",
             "text.pollinations.ai", ModelKind.OPENAI,
-            note = "مجاني من غير مفتاح ولا حساب — بيشتغل على طول",
-            baseUrl = "https://text.pollinations.ai/openai"
+            note = "مجاني من غير مفتاح — بيرد دايماً",
+            baseUrl = "https://text.pollinations.ai/openai",
+            wireModel = "openai",
+            modelsUrl = "https://text.pollinations.ai/models",
+            censored = true
         ),
+        horde(
+            "Qwen/Qwen4-35B-A3B", "Qwen4 35B A3B", "Qwen",
+            "النسخة العادية المقيّدة", true
+        ),
+        horde(
+            "Qwen/Qwen3.8-Flash-Next", "Qwen3.8 Flash Next", "Qwen",
+            "مقيّد — سريع", true
+        ),
+        horde(
+            "koboldcpp/gemma-4-E4B-it", "Gemma 4 E4B", "Gemma",
+            "جوجل — مقيّد", true
+        ),
+        horde(
+            "koboldcpp/Qwen3-8B", "Qwen3 8B", "Qwen",
+            "مقيّد — خفيف", true
+        ),
+        horde(
+            "koboldcpp/Qwen3.5-4B", "Qwen3.5 4B", "Qwen",
+            "مقيّد — صغير", true
+        ),
+        horde(
+            "koboldcpp/Llama-3.2-3B-Instruct", "Llama 3.2 3B", "Llama",
+            "مقيّد — أصغر واحد", true
+        ),
+
+        // ------------------------------------- community Spaces (may come back)
         AiModel(
-            "qwen4-35b", "Qwen4 35B A3B", "Qwen",
+            "qwen4-35b", "Qwen4 35B A3B — Space", "Qwen",
             "wskwcwtjun-qwen4-35b-a3b.hf.space", ModelKind.GRADIO,
-            api = "/v2/chat", note = "السيرفر الأصلي بتاع التطبيق"
+            api = "/v2/chat", note = "السيرفر الأصلي بتاع التطبيق", censored = true
         ),
         AiModel(
-            "qwen4-35b-gguf", "Qwen4 35B A3B — نسخة GGUF", "Qwen",
-            "hispa-nico-qwen-4-35b-a3b.hf.space", ModelKind.OPENAI,
-            note = "أسرع نسخة من Qwen4"
-        ),
-        AiModel(
-            "gemma4-e4b", "Gemma 4 E4B", "Gemma",
-            "rikunarita-gemma-4-e4b-it-gguf-ud-q5-k-xl.hf.space", ModelKind.OPENAI,
-            note = "جوجل — خفيف وسريع"
-        ),
-        AiModel(
-            "deepseek-v41", "DeepSeek V4.1 Flash", "DeepSeek",
-            "hamidsahraye-deepseek-v4-1-flash-uncensored-fp8.hf.space", ModelKind.GRADIO,
-            api = "/respond", note = "بلا قيود"
-        ),
-        AiModel(
-            "gemma4-31b", "Gemma 4 31B Abliterated", "Gemma",
+            "gemma4-31b", "Gemma 4 31B Abliterated — Space", "Gemma",
             "markpaulm-gemma-4-31b-it-abliterated.hf.space", ModelKind.GRADIO,
-            api = "/chat", note = "جوجل — بلا قيود"
+            api = "/chat", note = "جوجل — بلا قيود", censored = false
         ),
         AiModel(
-            "qwen38-27b", "Qwen3.8 27B Obliterated", "Qwen",
-            "rofergon-qwen38-27b-obliterated.hf.space", ModelKind.GRADIO,
-            api = "/chat", note = "بلا قيود"
+            "qwen38-27b", "Qwen3.8 27B Uncensored — Space", "Qwen",
+            "jonathancolletti-qwen3-8-27b-uncensored-demo.hf.space", ModelKind.GRADIO,
+            api = "/respond", note = "غير مقيّد — بيفهم صور كمان", censored = false
         ),
         AiModel(
-            "qwen4-35b-maxq", "Qwen4 35B A3B MaxQ", "Qwen",
-            "cpuai-qwen4-35b-maxq-cpu.hf.space", ModelKind.OPENAI,
-            note = "نسخة مضغوطة على CPU"
+            "qwen38-27b-chat", "Qwen3.8 27B Uncensored Chat — Space", "Qwen",
+            "microhero-qwen3-8-27b-uncensored-chat.hf.space", ModelKind.GRADIO,
+            api = "/respond", note = "غير مقيّد", censored = false
         ),
         AiModel(
-            "mellum2-12b", "Mellum2 12B Thinking", "Mellum",
-            "usermma-mellum2-12b-a2-5b-thinking-abliterated.hf.space", ModelKind.OPENAI,
-            note = "بيفكر قبل ما يرد — بلا قيود"
+            "deepseek-v41", "DeepSeek V4.1 Flash Uncensored — Space", "DeepSeek",
+            "hamidsahraye-deepseek-v4-1-flash-uncensored-fp8.hf.space", ModelKind.GRADIO,
+            api = "/respond", note = "غير مقيّد", censored = false
         ),
         AiModel(
-            "lfm25-8b", "LFM2.5 8B A1B", "LFM",
-            "usermma-lfm2-5-8b-a1b-abliterated-q3.hf.space", ModelKind.OPENAI,
-            note = "بلا قيود"
-        ),
-        AiModel(
-            "spark-4b", "Spark X2.6 4B", "Spark",
-            "rikunarita-spark-x2-6-4b-abliterated-fit-gguf-q6-k.hf.space", ModelKind.OPENAI,
-            note = "صغير وسريع — بلا قيود"
-        ),
-        AiModel(
-            "minicpm5-1b", "MiniCPM5 1B", "MiniCPM",
-            "usermma-minicpm5-abliterated-q3.hf.space", ModelKind.OPENAI,
-            note = "أصغر وأسرع نموذج في اللستة"
+            "qwen35-9b-heretic", "Qwen3.5 9B Heretic — Space", "Qwen",
+            "returnsql-davidau-qwen3-5-9b-claude-4-6-highiq-thinking-heretic-uncensored.hf.space",
+            ModelKind.GRADIO, api = "/respond", note = "heretic — غير مقيّد", censored = false
         )
     )
 
@@ -108,7 +203,7 @@ object ModelBus {
 object ModelPrefs {
 
     /** Two different models, so the first comparison is not the same answer twice. */
-    private val DEFAULT_COMPARE = listOf("pollinations", "qwen4-35b")
+    private val DEFAULT_COMPARE = listOf("horde-l3-8b-lunaris-v1-i1-q4-k-m", "afllm-free")
 
     private fun prefs(c: Context) =
         c.getSharedPreferences("qwenchat", Context.MODE_PRIVATE)
@@ -123,7 +218,7 @@ object ModelPrefs {
         ModelBus.current.value = model
     }
 
-    /** Two or three models for the comparison screen; defaults to the first three. */
+    /** Two or three models for the comparison screen; defaults to the first two. */
     fun compareIds(c: Context): List<String> {
         val saved = prefs(c).getString("compare_ids", null)
             ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
