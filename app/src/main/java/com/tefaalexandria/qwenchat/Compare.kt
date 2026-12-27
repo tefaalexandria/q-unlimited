@@ -492,7 +492,16 @@ fun ModelPickerDialog(
                 launch(Dispatchers.IO) {
                     val ok = ChatClient.ping(model)
                     withContext(Dispatchers.Main) {
-                        status[model.id] = if (ok) "شغال" else "مش متاح"
+                        status[model.id] = if (ok) "متاح" else "مش متاح"
+                    }
+                    if (ok) {
+                        // Reachable is not the same as answering: ask it for
+                        // real before calling it شغال.
+                        withContext(Dispatchers.Main) { status[model.id] = "بنسأله…" }
+                        val live = ChatClient.probe(model)
+                        withContext(Dispatchers.Main) {
+                            status[model.id] = if (live) "شغال" else "مش بيرد"
+                        }
                     }
                 }
             }

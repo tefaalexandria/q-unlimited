@@ -14,8 +14,8 @@ android {
         applicationId = "com.tefaalexandria.qunlimited"
         minSdk = 26
         targetSdk = 34
-        versionCode = 23
-        versionName = "1.19"
+        versionCode = 24
+        versionName = "1.20"
     }
 
     signingConfigs {

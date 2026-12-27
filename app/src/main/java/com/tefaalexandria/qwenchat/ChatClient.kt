@@ -58,12 +58,28 @@ object ChatClient {
     fun ping(model: AiModel): Boolean = try {
         when (model.kind) {
             ModelKind.OPENAI -> {
-                val c = open("https://${model.host}/v1/models", 6_000, 8_000)
+                val url = model.baseUrl
+                    ?.let { it.substringBefore("/openai") + "/models" }
+                    ?: "https://${model.host}/v1/models"
+                val c = open(url, 6_000, 8_000)
                 c.requestMethod = "GET"
                 c.responseCode in 200..299
             }
-            ModelKind.GRADIO -> GradioChat.info(model.host) != null
+            ModelKind.GRADIO -> GradioChat.hasChat(model.host)
         }
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Real check for the model list: sends a short message and reports whether
+     * text came back. Slower than [ping], so the list shows ping first.
+     */
+    fun probe(model: AiModel): Boolean = try {
+        when (model.kind) {
+            ModelKind.OPENAI -> askOpenAi(model, "hi", {}, 25_000)
+            ModelKind.GRADIO -> GradioChat.ask(model, "hi", {}, 45_000)
+        }.isNotBlank()
     } catch (e: Exception) {
         false
     }
@@ -79,9 +95,14 @@ object ChatClient {
 
     // ---------------------------------------------------------------- OpenAI
 
-    private fun askOpenAi(model: AiModel, prompt: String, onPartial: (String) -> Unit): String {
+    private fun askOpenAi(
+        model: AiModel,
+        prompt: String,
+        onPartial: (String) -> Unit,
+        readMs: Int = 90_000
+    ): String {
         val body = JSONObject()
-            .put("model", "q-unlimited")
+            .put("model", if (model.baseUrl != null) "openai" else "q-unlimited")
             .put(
                 "messages",
                 JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
@@ -90,7 +111,8 @@ object ChatClient {
             .put("temperature", 0.7)
             .put("stream", true)
 
-        val conn = open("https://${model.host}/v1/chat/completions", 15_000, 90_000)
+        val url = model.baseUrl ?: "https://${model.host}/v1/chat/completions"
+        val conn = open(url, 15_000, readMs)
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
@@ -191,13 +213,25 @@ object GradioChat {
         }
     }
 
-    fun ask(model: AiModel, prompt: String, onPartial: (String) -> Unit): String {
+    fun ask(
+        model: AiModel,
+        prompt: String,
+        onPartial: (String) -> Unit,
+        readTimeoutMs: Int = 120_000
+    ): String {
         val info = info(model.host) ?: throw QwenException("مش قادر أوصل للسيرفر ده. جرّب تاني.")
         val endpoints = info.optJSONObject("named_endpoints") ?: JSONObject()
         val api = pick(endpoints, model.api)
             ?: throw QwenException("السيرفر ده مش بيدعم الشات.")
         val eventId = submit(model.host, api, payload(api, endpoints.optJSONObject(api), prompt))
-        return stream(model.host, api, eventId, onPartial)
+        return stream(model.host, api, eventId, onPartial, readTimeoutMs)
+    }
+
+    /** True when the Space's info lists an endpoint this client can chat with. */
+    fun hasChat(host: String): Boolean {
+        val info = info(host) ?: return false
+        val endpoints = info.optJSONObject("named_endpoints") ?: return false
+        return pick(endpoints, null) != null
     }
 
     /** Named endpoints of a Space, in the order they should be tried. */
@@ -265,12 +299,13 @@ object GradioChat {
         host: String,
         api: String,
         eventId: String,
-        onPartial: (String) -> Unit
+        onPartial: (String) -> Unit,
+        readTimeoutMs: Int = 120_000
     ): String {
         val conn = URL("https://$host/gradio_api/call$api/$eventId")
             .openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
-        conn.readTimeout = 120_000
+        conn.readTimeout = readTimeoutMs
         conn.setRequestProperty("Accept", "text/event-stream")
         conn.setRequestProperty("User-Agent", "Q-unlimited/1.10")
         if (conn.responseCode !in 200..299) {

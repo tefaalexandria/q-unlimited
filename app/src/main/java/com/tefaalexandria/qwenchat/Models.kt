@@ -18,7 +18,9 @@ data class AiModel(
     val kind: ModelKind,
     /** Endpoint hint for Gradio servers that name their chat function differently. */
     val api: String? = null,
-    val note: String = ""
+    val note: String = "",
+    /** Full chat-completions URL for an OpenAI-compatible host that is not a Space. */
+    val baseUrl: String? = null
 )
 
 /**
@@ -29,6 +31,12 @@ data class AiModel(
 object ModelCatalog {
 
     val all: List<AiModel> = listOf(
+        AiModel(
+            "pollinations", "Pollinations", "Pollinations",
+            "text.pollinations.ai", ModelKind.OPENAI,
+            note = "مجاني من غير مفتاح ولا حساب — بيشتغل على طول",
+            baseUrl = "https://text.pollinations.ai/openai"
+        ),
         AiModel(
             "qwen4-35b", "Qwen4 35B A3B", "Qwen",
             "wskwcwtjun-qwen4-35b-a3b.hf.space", ModelKind.GRADIO,
@@ -100,7 +108,7 @@ object ModelBus {
 object ModelPrefs {
 
     /** Two different models, so the first comparison is not the same answer twice. */
-    private val DEFAULT_COMPARE = listOf("qwen4-35b", "gemma4-e4b")
+    private val DEFAULT_COMPARE = listOf("pollinations", "qwen4-35b")
 
     private fun prefs(c: Context) =
         c.getSharedPreferences("qwenchat", Context.MODE_PRIVATE)
