@@ -34,6 +34,7 @@ class ChatService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ProviderKeys.attach(this)
         db = ChatDb(this)
         ChatBus.serviceRunning = true
         createChannel()

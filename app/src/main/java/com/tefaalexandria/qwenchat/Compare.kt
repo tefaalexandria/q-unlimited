@@ -497,7 +497,9 @@ fun ModelPickerDialog(
         coroutineScope {
             // One worker per provider, not per model: AI Horde refuses more
             // than two requests a second, so its models are checked in turn.
-            ModelCatalog.all.groupBy { it.host }.forEach { (_, group) ->
+            // Providers that need a key the user has not entered are left out
+            // entirely, so the list stays clean instead of showing failures.
+            ModelCatalog.all.filter { ChatClient.usable(it) }.groupBy { it.host }.forEach { (_, group) ->
                 launch(Dispatchers.IO) {
                     for (model in group) {
                         // Only a real message decides: a listing endpoint that
@@ -514,11 +516,12 @@ fun ModelPickerDialog(
         }
     }
 
-    val liveModels = ModelCatalog.all.filter { status[it.id] == "شغال" }
-    val waiting = ModelCatalog.all.count { status[it.id] == null || status[it.id] == "بيتسأل…" }
+    val available = ModelCatalog.all.filter { ChatClient.usable(it) }
+    val liveModels = available.filter { status[it.id] == "شغال" }
+    val waiting = available.count { status[it.id] == null || status[it.id] == "بيتسأل…" }
     // Confirmed dead servers are not listed at all; the ones still being asked
     // stay visible with their state so the list is usable from the first second.
-    val shown = ModelCatalog.all.filter {
+    val shown = available.filter {
         val st = status[it.id]
         st != "مش متاح" && st != "مش بيرد"
     }
@@ -561,7 +564,7 @@ fun ModelPickerDialog(
                     if (waiting > 0) {
                         "بنتحقق من النماذج… الشغال لحد دلوقتي: ${liveModels.size}"
                     } else {
-                        "الشغال دلوقتي: ${liveModels.size} من ${ModelCatalog.all.size}"
+                        "الشغال دلوقتي: ${liveModels.size} من ${available.size}"
                     },
                     fontSize = 12.sp,
                     color = if (liveModels.isEmpty() && waiting == 0) palette.error else palette.accent

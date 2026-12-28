@@ -17,6 +17,14 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object ChatClient {
 
+    /** False for a model whose provider needs a key the user has not entered. */
+    fun usable(model: AiModel): Boolean =
+        model.keyProvider == null || ProviderKeys.has(model.keyProvider)
+
+    /** The key for this model: a built-in anonymous one, or the user's own. */
+    private fun keyFor(model: AiModel): String? =
+        model.apiKey ?: ProviderKeys.key(model.keyProvider)
+
     /** How many times one model is asked before the app gives up on it. */
     private const val ATTEMPTS = 3
 
@@ -59,8 +67,10 @@ object ChatClient {
      * before censored, so one dead provider never leaves the app with nothing.
      */
     fun failoverChain(start: AiModel): List<AiModel> {
-        val uncensored = ModelCatalog.all.filter { !it.censored && it.id != start.id }
-        val censored = ModelCatalog.all.filter { it.censored && it.id != start.id }
+        // A provider whose key the user has not entered is not a fallback: it
+        // would only ever answer 401.
+        val uncensored = ModelCatalog.all.filter { !it.censored && it.id != start.id && usable(it) }
+        val censored = ModelCatalog.all.filter { it.censored && it.id != start.id && usable(it) }
         // Round-robin across providers so two entries from the same host are
         // never tried back to back.
         fun interleave(list: List<AiModel>): List<AiModel> {
@@ -72,7 +82,8 @@ object ChatClient {
             }
             return out
         }
-        return listOf(start) + interleave(uncensored) + interleave(censored)
+        val head = if (usable(start)) listOf(start) else emptyList()
+        return head + interleave(uncensored) + interleave(censored)
     }
 
     private fun askOnce(model: AiModel, prompt: String, onPartial: (String) -> Unit): String =
@@ -85,10 +96,11 @@ object ChatClient {
     fun ping(model: AiModel): Boolean = try {
         when (model.kind) {
             ModelKind.OPENAI -> {
+                if (!usable(model)) return false
                 val url = model.modelsUrl ?: "https://${model.host}/v1/models"
                 val c = open(url, 6_000, 8_000)
                 c.requestMethod = "GET"
-                model.apiKey?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+                keyFor(model)?.let { c.setRequestProperty("Authorization", "Bearer $it") }
                 c.responseCode in 200..299
             }
             ModelKind.GRADIO -> GradioChat.hasChat(model.host)
@@ -102,6 +114,7 @@ object ChatClient {
      * text came back. Slower than [ping], so the list shows ping first.
      */
     fun probe(model: AiModel): Boolean = try {
+        if (!usable(model)) return false
         when (model.kind) {
             ModelKind.OPENAI -> askOpenAi(model, "hi", {}, 25_000)
             ModelKind.GRADIO -> GradioChat.ask(model, "hi", {}, 45_000)
@@ -143,7 +156,7 @@ object ChatClient {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Accept", "text/event-stream")
-        model.apiKey?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
+        keyFor(model)?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
         conn.setFixedLengthStreamingMode(bytes.size)
         conn.outputStream.use { it.write(bytes) }

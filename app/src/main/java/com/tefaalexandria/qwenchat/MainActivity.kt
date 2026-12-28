@@ -21,6 +21,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -96,6 +98,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -211,6 +216,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ProviderKeys.attach(this)
         db = ChatDb(this)
         db.refreshConversations()
 
@@ -656,6 +662,78 @@ private fun SearchDialog(
     )
 }
 
+/**
+ * Keys for the providers that need one. Typed by the user, stored encrypted,
+ * and only ever sent to the provider they belong to.
+ */
+@Composable
+private fun ProviderKeysDialog(palette: Palette, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val values = remember {
+        mutableStateMapOf<String, String>().apply {
+            ProviderKeys.all.forEach { put(it, ProviderKeys.get(context, it).orEmpty()) }
+        }
+    }
+    val visible = remember { mutableStateMapOf<String, Boolean>() }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = palette.drawerBg,
+        title = { Text("مفاتيح المنصات", color = palette.text) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "المنصات دي بتشتغل بمفتاح من حسابك عندها. المفتاح بيتحفظ مشفّر على الجهاز، ومش بيتبعت غير للمنصة نفسها. سيبها فاضية لو مش عايزها.",
+                    color = palette.muted, fontSize = 12.sp, lineHeight = 18.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                ProviderKeys.all.forEach { provider ->
+                    OutlinedTextField(
+                        value = values[provider].orEmpty(),
+                        onValueChange = { values[provider] = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = if (visible[provider] == true) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        label = { Text(ProviderKeys.label(provider), color = palette.muted) },
+                        placeholder = {
+                            Text(ProviderKeys.hint(provider), color = palette.muted, fontSize = 12.sp)
+                        },
+                        textStyle = TextStyle(color = palette.text, fontSize = 13.sp),
+                        trailingIcon = {
+                            TextButton(onClick = { visible[provider] = visible[provider] != true }) {
+                                Text(
+                                    if (visible[provider] == true) "إخفاء" else "إظهار",
+                                    fontSize = 11.sp, color = palette.muted
+                                )
+                            }
+                        }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                ProviderKeys.all.forEach { provider ->
+                    ProviderKeys.set(context, provider, values[provider].orEmpty())
+                }
+                Toast.makeText(context, "اتحفظت", Toast.LENGTH_SHORT).show()
+                onClose()
+            }) { Text("حفظ", color = palette.text) }
+        },
+        dismissButton = {
+            TextButton(onClick = onClose) { Text("إلغاء", color = palette.muted) }
+        }
+    )
+}
+
 /** Long-lived instructions added to every prompt. */
 @Composable
 private fun InstructionsDialog(
@@ -797,6 +875,7 @@ private fun ChatRoot(
     var showFont by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
+    var showKeys by remember { mutableStateOf(false) }
     var showComparePicker by remember { mutableStateOf(false) }
     // فحص التحديث أول ما التطبيق يتفتح: لو فيه نسخة أحدث على جيت هاب يظهر تنبيه، وهو اللي يقرر
     var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
@@ -943,6 +1022,23 @@ private fun ChatRoot(
                             "منع وقوف الرد في الخلفية (MIUI)",
                             fontSize = 15.sp, color = palette.text
                         )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showKeys = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("مفاتيح المنصات", fontSize = 15.sp, color = palette.text)
+                            Text(
+                                ProviderKeys.all.count { ProviderKeys.has(context, it) }
+                                    .let { if (it == 0) "مفيش مفتاح — المنصات المحتاجة مفتاح مخفية" else "$it مفتاح محفوظ" },
+                                fontSize = 11.sp,
+                                color = palette.muted
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier
@@ -1199,6 +1295,10 @@ private fun ChatRoot(
             },
             onClose = { showSearch = false }
         )
+    }
+
+    if (showKeys) {
+        ProviderKeysDialog(palette = palette, onClose = { showKeys = false })
     }
 
     if (showInstructions) {

@@ -28,6 +28,8 @@ data class AiModel(
     val apiKey: String? = null,
     /** Where a reachability probe can look; defaults to baseUrl minus the call path. */
     val modelsUrl: String? = null,
+    /** Provider whose user-entered key this model needs (see ProviderKeys). */
+    val keyProvider: String? = null,
     /** True when the model behind the entry refuses a lot; false for abliterated/heretic/roleplay. */
     val censored: Boolean = true
 ) {
@@ -91,6 +93,48 @@ object ModelCatalog {
         censored = true
     )
 
+    private fun inferaft(id: String, name: String, note: String, censored: Boolean) = AiModel(
+        id = "inferaft-" + id.replace('.', '-'),
+        name = name,
+        family = "Inferaft",
+        host = "inferaft.com",
+        kind = ModelKind.OPENAI,
+        note = note,
+        baseUrl = "https://inferaft.com/v1/chat/completions",
+        wireModel = id,
+        modelsUrl = "https://inferaft.com/v1/models",
+        keyProvider = ProviderKeys.INFERAFT,
+        censored = censored
+    )
+
+    private fun inferway(id: String, name: String, note: String, censored: Boolean) = AiModel(
+        id = "inferway-" + id.substringAfter('/').lowercase().replace('.', '-'),
+        name = name,
+        family = "Inferway",
+        host = "api.inferway.ai",
+        kind = ModelKind.OPENAI,
+        note = note,
+        baseUrl = "https://api.inferway.ai/v1/chat/completions",
+        wireModel = id,
+        modelsUrl = "https://api.inferway.ai/v1/models",
+        keyProvider = ProviderKeys.INFERWAY,
+        censored = censored
+    )
+
+    private fun freeModel(id: String, name: String, note: String, censored: Boolean) = AiModel(
+        id = "freemodel-" + id.replace('.', '-'),
+        name = name,
+        family = "FreeModel",
+        host = "freemodel.in",
+        kind = ModelKind.OPENAI,
+        note = note,
+        baseUrl = "https://freemodel.in/api/v1/chat/completions",
+        wireModel = id,
+        modelsUrl = "https://freemodel.in/api/v1/models",
+        keyProvider = ProviderKeys.FREEMODEL,
+        censored = censored
+    )
+
     val all: List<AiModel> = listOf(
         // ---------------------------------------------------------- uncensored
         horde(
@@ -147,6 +191,38 @@ object ModelCatalog {
             wireModel = "free-ai",
             modelsUrl = "https://api.apillmfree.com/v1/models",
             censored = false
+        ),
+
+        // المفاتيح اللي المستخدم بيحطها بنفسه (بتظهر بس لما يكون فيه مفتاح)
+        inferaft(
+            "deepseek-v4.1-flash-1214-uncensored", "DeepSeek V4.1 Flash Uncensored (Inferaft)",
+            "غير مقيّد — سياق مليون توكن", false
+        ),
+        inferaft(
+            "deepseek-v4.1-flash-uncensored-fast", "DeepSeek V4.1 Flash Uncensored Fast (Inferaft)",
+            "غير مقيّد — أسرع", false
+        ),
+        inferaft("glm-5.3-flash-uncensored", "GLM 5.3 Flash Uncensored (Inferaft)", "غير مقيّد", false),
+        inferaft("glm-5.3-uncensored", "GLM 5.3 Uncensored (Inferaft)", "غير مقيّد", false),
+        inferway(
+            "inferway/qwen3.8-27b-uncensored", "Qwen3.8 27B Uncensored (Inferway)",
+            "غير مقيّد", false
+        ),
+        inferway(
+            "qwen/qwen4-35b-a3b-uncensored", "Qwen4 35B A3B Uncensored (Inferway)",
+            "غير مقيّد", false
+        ),
+        inferway(
+            "deepseek/deepseek-v4.1-uncensored", "DeepSeek V4.1 Uncensored (Inferway)",
+            "غير مقيّد", false
+        ),
+        inferway(
+            "z-ai/glm-5.3-flash-uncensored", "GLM 5.3 Flash Uncensored (Inferway)",
+            "غير مقيّد — سريع", false
+        ),
+        inferway(
+            "z-ai/glm-5.4-uncensored", "GLM 5.4 Uncensored (Inferway)",
+            "غير مقيّد", false
         ),
 
         // ------------------------------------------------------------ censored
@@ -208,6 +284,16 @@ object ModelCatalog {
             "koboldcpp/Llama-3.2-3B-Instruct", "Llama 3.2 3B", "Llama",
             "مقيّد — أصغر واحد", true
         ),
+
+        inferaft("qwen-3.8-27b", "Qwen 3.8 27B (Inferaft)", "مقيّد", true),
+        inferaft("glm-5.3-flash", "GLM 5.3 Flash (Inferaft)", "مقيّد — سريع", true),
+        inferaft("qwen4-35b", "Qwen4 35B (Inferaft)", "مقيّد", true),
+        inferway("qwen/qwen4-35b-a3b", "Qwen4 35B A3B (Inferway)", "مقيّد", true),
+        inferway("z-ai/glm-5.3", "GLM 5.3 (Inferway)", "مقيّد", true),
+        freeModel("qwen4-max", "Qwen4 Max (FreeModel)", "مقيّد", true),
+        freeModel("glm-5.3", "GLM 5.3 (FreeModel)", "مقيّد", true),
+        freeModel("deepseek-v4-pro", "DeepSeek V4 Pro (FreeModel)", "مقيّد", true),
+        freeModel("gemini-3.8-flash", "Gemini 3.8 Flash (FreeModel)", "مقيّد — سريع", true),
 
         // ------------------------------------- community Spaces (may come back)
         AiModel(
