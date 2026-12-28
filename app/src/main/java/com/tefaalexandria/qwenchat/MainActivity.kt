@@ -1751,12 +1751,18 @@ internal fun MdBody(
     modifier: Modifier = Modifier
 ) {
     val mono = androidx.compose.ui.text.font.FontFamily.Monospace
-    // Direction follows the first strong character of each paragraph, so an
-    // English reply reads left-to-right inside an Arabic screen and the colon
-    // stops jumping to the start of the line. Each line is decided on its own.
-    val direction = androidx.compose.ui.text.TextStyle(
+    // Direction follows the first strong character of the reply, so an English
+    // answer reads left-to-right inside an Arabic screen and the colon stops
+    // jumping to the start of the line. Content keeps every line's own bidi
+    // order inside a mixed reply; the alignment is absolute (Left/Right) so it
+    // does not fall back to the Arabic layout direction.
+    fun styleFor(text: String) = androidx.compose.ui.text.TextStyle(
         textDirection = androidx.compose.ui.text.style.TextDirection.Content,
-        textAlign = androidx.compose.ui.text.style.TextAlign.Start
+        textAlign = if (firstStrongIsRtl(text)) {
+            androidx.compose.ui.text.style.TextAlign.Right
+        } else {
+            androidx.compose.ui.text.style.TextAlign.Left
+        }
     )
     Column(modifier) {
         Md.blocks(text).forEach { block ->
@@ -1771,7 +1777,7 @@ internal fun MdBody(
                 ) {
                     Text(
                         block.text,
-                        style = direction,
+                        style = styleFor(block.text),
                         fontFamily = mono,
                         fontSize = (13 * scale).sp,
                         lineHeight = (19 * scale).sp,
@@ -1782,7 +1788,7 @@ internal fun MdBody(
                 val body = block.text.split("\n").joinToString("\n") { Md.clean(it) }
                 Text(
                     Md.inline(body, color, palette.inputBorder, mono),
-                    style = direction,
+                    style = styleFor(body),
                     fontSize = (16 * scale).sp,
                     lineHeight = (26 * scale).sp,
                     color = color
@@ -1875,6 +1881,17 @@ private fun MessageItem(
             }
         }
     }
+}
+
+/** True when the first letter in the text is Arabic/Hebrew (right-to-left). */
+internal fun firstStrongIsRtl(text: String): Boolean {
+    for (ch in text) {
+        if (ch.isLetter()) {
+            val c = ch.code
+            return c in 0x0590..0x08FF || c in 0xFB1D..0xFDFF || c in 0xFE70..0xFEFF
+        }
+    }
+    return false
 }
 
 @Composable
