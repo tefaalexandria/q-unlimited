@@ -1778,6 +1778,7 @@ internal fun MdBody(
                     Text(
                         block.text,
                         style = styleFor(block.text),
+                        modifier = Modifier.fillMaxWidth(),
                         fontFamily = mono,
                         fontSize = (13 * scale).sp,
                         lineHeight = (19 * scale).sp,
@@ -1789,6 +1790,9 @@ internal fun MdBody(
                 Text(
                     Md.inline(body, color, palette.inputBorder, mono),
                     style = styleFor(body),
+                    // Full width, so textAlign decides the side instead of the
+                    // RTL column placing a wrap-content box at the right edge.
+                    modifier = Modifier.fillMaxWidth(),
                     fontSize = (16 * scale).sp,
                     lineHeight = (26 * scale).sp,
                     color = color
