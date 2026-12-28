@@ -93,34 +93,38 @@ object ChatClient {
         }
 
     /** Cheap reachability probe for the model list: does this server answer at all? */
-    fun ping(model: AiModel): Boolean = try {
-        when (model.kind) {
-            ModelKind.OPENAI -> {
-                if (!usable(model)) return false
-                val url = model.modelsUrl ?: "https://${model.host}/v1/models"
-                val c = open(url, 6_000, 8_000)
-                c.requestMethod = "GET"
-                keyFor(model)?.let { c.setRequestProperty("Authorization", "Bearer $it") }
-                c.responseCode in 200..299
+    fun ping(model: AiModel): Boolean {
+        if (!usable(model)) return false
+        return try {
+            when (model.kind) {
+                ModelKind.OPENAI -> {
+                    val url = model.modelsUrl ?: "https://${model.host}/v1/models"
+                    val c = open(url, 6_000, 8_000)
+                    c.requestMethod = "GET"
+                    keyFor(model)?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+                    c.responseCode in 200..299
+                }
+                ModelKind.GRADIO -> GradioChat.hasChat(model.host)
             }
-            ModelKind.GRADIO -> GradioChat.hasChat(model.host)
+        } catch (e: Exception) {
+            false
         }
-    } catch (e: Exception) {
-        false
     }
 
     /**
      * Real check for the model list: sends a short message and reports whether
      * text came back. Slower than [ping], so the list shows ping first.
      */
-    fun probe(model: AiModel): Boolean = try {
+    fun probe(model: AiModel): Boolean {
         if (!usable(model)) return false
-        when (model.kind) {
-            ModelKind.OPENAI -> askOpenAi(model, "hi", {}, 25_000)
-            ModelKind.GRADIO -> GradioChat.ask(model, "hi", {}, 45_000)
-        }.isNotBlank()
-    } catch (e: Exception) {
-        false
+        return try {
+            when (model.kind) {
+                ModelKind.OPENAI -> askOpenAi(model, "hi", {}, 25_000)
+                ModelKind.GRADIO -> GradioChat.ask(model, "hi", {}, 45_000)
+            }.isNotBlank()
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun open(url: String, connectMs: Int, readMs: Int): HttpURLConnection {
