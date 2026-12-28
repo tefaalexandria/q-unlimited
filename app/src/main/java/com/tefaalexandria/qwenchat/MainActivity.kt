@@ -1033,7 +1033,7 @@ private fun ChatRoot(
                         Column {
                             Text("مفاتيح المنصات", fontSize = 15.sp, color = palette.text)
                             Text(
-                                ProviderKeys.all.count { ProviderKeys.has(context, it) }
+                                ProviderKeys.all.count { ProviderKeys.get(context, it) != null }
                                     .let { if (it == 0) "مفيش مفتاح — المنصات المحتاجة مفتاح مخفية" else "$it مفتاح محفوظ" },
                                 fontSize = 11.sp,
                                 color = palette.muted
